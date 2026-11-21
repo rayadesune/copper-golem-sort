@@ -12,7 +12,9 @@ public record PluginConfig(
         long entryTtlSeconds,
         long unplaceableTtlSeconds,
         boolean giveUpFallbackToAnyContainer,
-        long giveUpHoldTimeoutTicks
+        long giveUpHoldTimeoutTicks,
+        boolean tidyCopperChests,
+        boolean demoteBlocked
 ) {
 
     public static PluginConfig load(JavaPlugin plugin) {
@@ -81,7 +83,14 @@ public record PluginConfig(
                 entryTtlSeconds,
                 unplaceableTtlSeconds,
                 config.getBoolean("give-up.fallback-to-any-container", true),
-                giveUpHoldTimeoutTicks
+                giveUpHoldTimeoutTicks,
+                // Copper chests are the pickup side: their slot order is what
+                // decides which item a golem carries next, so the generic tidy
+                // pass (merge + sort by category) actively works against the
+                // pickup ordering. Off by default; the pickup path reorders
+                // them itself via pickup.demote-blocked.
+                config.getBoolean("tidy.copper-chests", false),
+                config.getBoolean("pickup.demote-blocked", true)
         );
     }
 }

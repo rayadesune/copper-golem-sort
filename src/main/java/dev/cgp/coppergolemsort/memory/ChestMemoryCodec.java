@@ -26,6 +26,7 @@ public final class ChestMemoryCodec {
     private static final NamespacedKey FREE_SLOT_KEY = new NamespacedKey(NAMESPACE, "free_slot");
     private static final NamespacedKey COPPER_CHEST_KEY = new NamespacedKey(NAMESPACE, "copper_chest");
     private static final NamespacedKey MARKED_AT_KEY = new NamespacedKey(NAMESPACE, "marked_at");
+    private static final NamespacedKey ATTEMPTS_KEY = new NamespacedKey(NAMESPACE, "attempts");
 
     private final NamespacedKey memoryListKey;
     private final NamespacedKey unplaceableListKey;
@@ -75,6 +76,7 @@ public final class ChestMemoryCodec {
             PersistentDataContainer entryContainer = golemPdc.getAdapterContext().newPersistentDataContainer();
             entryContainer.set(ITEM_KEY, PersistentDataType.STRING, entry.itemType().name());
             entryContainer.set(MARKED_AT_KEY, PersistentDataType.LONG, entry.markedAtEpochMillis());
+            entryContainer.set(ATTEMPTS_KEY, PersistentDataType.INTEGER, entry.attempts());
             list.add(entryContainer);
         }
         golemPdc.set(unplaceableListKey, PersistentDataType.LIST.dataContainers(), list);
@@ -86,7 +88,7 @@ public final class ChestMemoryCodec {
         for (PersistentDataContainer entryContainer : list) {
             UnplaceableEntry entry = decodeUnplaceableEntry(entryContainer);
             if (entry != null) {
-                registry.markUnplaceable(entry.itemType(), entry.markedAtEpochMillis(), Integer.MAX_VALUE);
+                registry.put(entry, Integer.MAX_VALUE);
             }
         }
         return registry;
@@ -141,7 +143,10 @@ public final class ChestMemoryCodec {
         if (material == null) {
             return null;
         }
-        return new UnplaceableEntry(material, markedAt);
+        // Entries written before the back-off existed carry no attempts tag;
+        // one attempt means "plain configured TTL", i.e. the old behaviour.
+        Integer attempts = entryContainer.get(ATTEMPTS_KEY, PersistentDataType.INTEGER);
+        return new UnplaceableEntry(material, markedAt, attempts == null ? 1 : Math.max(1, attempts));
     }
 
     private Material parseMaterial(String name) {

@@ -21,8 +21,24 @@ public final class UnplaceableRegistry {
         return registry;
     }
 
+    /**
+     * Records a give-up for {@code itemType}. Repeat failures for a type that
+     * has not become deliverable in between increment {@code attempts}, which
+     * is what makes the retry window back off - see
+     * {@link UnplaceableEntry#effectiveTtlSeconds}.
+     */
     public void markUnplaceable(Material itemType, long nowEpochMillis, int maxEntries) {
-        entries.put(itemType, new UnplaceableEntry(itemType, nowEpochMillis));
+        UnplaceableEntry previous = entries.get(itemType);
+        int attempts = previous == null ? 1 : previous.attempts() + 1;
+        entries.put(itemType, new UnplaceableEntry(itemType, nowEpochMillis, attempts));
+        evictIfOverCapacity(maxEntries);
+    }
+
+    /** Writes a mark exactly as given - used when reloading persisted state,
+     * where bumping the attempt counter would inflate the back-off on every
+     * server restart. */
+    public void put(UnplaceableEntry entry, int maxEntries) {
+        entries.put(entry.itemType(), entry);
         evictIfOverCapacity(maxEntries);
     }
 
@@ -57,7 +73,7 @@ public final class UnplaceableRegistry {
         if (entries.isEmpty()) {
             return false;
         }
-        return entries.values().removeIf(entry -> entry.isStale(ttlSeconds, nowEpochMillis));
+        return entries.values().removeIf(entry -> entry.isStaleForRetry(ttlSeconds, nowEpochMillis));
     }
 
     public Map<Material, UnplaceableEntry> asMap() {

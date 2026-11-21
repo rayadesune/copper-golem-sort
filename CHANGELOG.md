@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.1
+
+### Fixed
+
+- **A rejected deposit is now written back as a fresh observation.** Walking to a chest and only then being refused (it filled up on the way, or the category it was remembered for is gone) used to leave the stale memory in place, so the same walk was authorised again on the next trip. The rejection now records what the chest actually holds, which is what stops the repeat.
+- **A rejected deposit drops back to the soft deadline.** Any chest that accepted at validate time pinned the carry to the 120s hard cap even if the insert then failed, so a carry with nowhere to go was held for two minutes instead of thirty seconds. Clearing `hasValidTarget` on rejection puts it back on the 30s clock — this was the bulk of a "stuck" carry on a saturated base.
+- **Repeat give-ups back off instead of retrying every 20 seconds.** The unplaceable window now doubles per consecutive failure (20s → 40s → 80s → 160s, capped at 300s) and resets the moment a chest can take the type. A first failure still uses the configured value, so a chest placed next to a golem is still noticed on a human timescale. `attempts` is persisted alongside the mark; entries written by 0.8.0 read back as one attempt.
+
+### Changed
+
+- **Copper chests no longer run the generic tidy pass** (`tidy.copper-chests: false`, reversing the 0.8.0 change). Sorting by category puts exactly the stacks the pickup path just demoted back in front, so the two orderings undid each other on every trip.
+- **Blocked stacks are demoted as a group, not one slot at a time** (`pickup.demote-blocked: true`). When the front stack has nowhere to go, the whole chest is reordered once — deliverable stacks forward, blocked stacks to the back, relative order preserved within each group. The single-swap version had to be redone on every pickup because each trip removed the front stack and exposed the next blocked one. Set `pickup.demote-blocked: false` to get the old per-trip swap back.
+- Reordering still never touches a container someone has open, and an all-blocked chest is left alone rather than rewritten for nothing.
+- `similar-items.debug` also logs rejections: `[reject] <type> 走到 (x,y,z) 才被拒（<reason>），已回写记忆并退回软超时`.
+
 ## 0.8.0
 
 ### Added

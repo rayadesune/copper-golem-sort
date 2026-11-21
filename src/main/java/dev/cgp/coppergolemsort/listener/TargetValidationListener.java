@@ -117,9 +117,13 @@ public final class TargetValidationListener implements Listener {
             // Vanilla only ever picks up whatever occupies the first
             // non-empty slot. If that happens to be an item with nowhere to
             // go, every other (possibly perfectly sortable) item behind it is
-            // stuck forever - so bump the blocked stack out of the way for the
-            // first item we do know a destination for.
-            promoteDeliverableItem(container, contents, memory, key, cache.getUnplaceable(golem), now);
+            // stuck forever - so get the blocked stacks out of the way for the
+            // ones we do know a destination for.
+            if (config.get().demoteBlocked()) {
+                demoteBlockedItems(container, contents, memory, key, cache.getUnplaceable(golem), now);
+            } else {
+                promoteDeliverableItem(container, contents, memory, key, cache.getUnplaceable(golem), now);
+            }
             freeSlot = hasEmptySlot(contents);
         }
 
@@ -171,7 +175,7 @@ public final class TargetValidationListener implements Listener {
         if (!config.get().enabled()) {
             return;
         }
-        if (!(event.getEntity() instanceof CopperGolem)) {
+        if (!(event.getEntity() instanceof CopperGolem golem)) {
             return;
         }
         ItemStack held = event.getItemStack();
@@ -188,18 +192,20 @@ public final class TargetValidationListener implements Listener {
         }
 
         ItemStack[] contents = container.getContents();
+        Material heldType = held.getType();
         Set<Material> containerTypes = observeContents(contents).allItemTypes();
-        if (containerTypes.contains(held.getType())) {
+        if (containerTypes.contains(heldType)) {
             // Vanilla already accepts an exact match; leave the decision alone.
             return;
         }
         if (similarity.requireEmptySlot() && !hasEmptySlot(contents)) {
+            noteDepositRejected(golem, container, contents, heldType, "no free slot");
             return;
         }
 
-        Material heldType = held.getType();
         String group = similarity.findSharedGroup(containerTypes, heldType);
         if (group == null) {
+            noteDepositRejected(golem, container, contents, heldType, "no shared group");
             return;
         }
         event.setResult(Event.Result.ALLOW);
@@ -210,6 +216,50 @@ public final class TargetValidationListener implements Listener {
                     heldType,
                     loc == null ? "?" : String.format("(%d,%d,%d)", loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()),
                     group));
+        }
+    }
+
+    /**
+     * Called when the golem has already walked to a container and the sort
+     * check refuses the deposit. Two things have to happen here, and neither
+     * used to:
+     *
+     * <ol>
+     *   <li>The refusal is written back as a fresh observation. The memory that
+     *       let the golem walk over is by definition stale (another golem
+     *       filled the chest, or the category it remembered is gone), so
+     *       leaving it in place means the same walk gets authorised again on
+     *       the very next trip.</li>
+     *   <li>{@code hasValidTarget} is cleared, which drops the golem back onto
+     *       the soft deadline. Without this the accept it got at validate time
+     *       keeps it on the hard one, so a chest it cannot actually insert into
+     *       is carried for 120s instead of 30s - the bulk of a "stuck" carry
+     *       on a saturated base.</li>
+     * </ol>
+     */
+    private void noteDepositRejected(CopperGolem golem, Inventory container, ItemStack[] contents,
+                                     Material heldType, String reason) {
+        Location loc = container.getLocation();
+        if (loc == null || loc.getWorld() == null) {
+            return;
+        }
+        ChestKey key = ChestKey.of(loc.getBlock());
+        long now = System.currentTimeMillis();
+        ObservedContents observed = observeContents(contents);
+        ChestMemory memory = cache.getMemory(golem);
+        memory.recordObservation(key, observed.firstItemType(), observed.allItemTypes(),
+                hasEmptySlot(contents), false, now, config.get().maxEntriesPerGolem());
+        cache.markMemoryDirty(golem);
+
+        CarrySession session = sessions.get(golem.getUniqueId());
+        if (session != null && session.heldItem == heldType) {
+            session.hasValidTarget = false;
+        }
+
+        SimilarItems readability = similarItems.get();
+        if (readability != null && readability.debug()) {
+            plugin.getLogger().info(String.format("[reject] %s 走到 (%d,%d,%d) 才被拒（%s），已回写记忆并退回软超时",
+                    heldType, loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(), reason));
         }
     }
 
@@ -301,13 +351,15 @@ public final class TargetValidationListener implements Listener {
                 // accumulate everything the other one could not get rid of.
                 session.origin = key;
 
-                // The golem has to walk here and stop anyway, so re-order the
-                // chest while it is busy: fragments get recombined and items
-                // with a known category float ahead of the ones with nowhere to
-                // go. That is exactly the order the next pickup wants, and it
-                // is the only chance a copper chest gets to be tidied at all -
-                // golems never deposit into one.
-                tidy.get().schedule(event.getBlock());
+                // Leaving this off (the default) is deliberate: the generic
+                // tidy pass sorts by category, which puts the very stacks the
+                // pickup path just demoted back in front - the two orderings
+                // then undo each other on every trip. Pickup order is owned by
+                // demoteBlockedItems; tidy only runs here when explicitly
+                // asked for.
+                if (config.get().tidyCopperChests()) {
+                    tidy.get().schedule(event.getBlock());
+                }
             }
         }
     }
@@ -597,6 +649,98 @@ public final class TargetValidationListener implements Listener {
         }
     }
 
+    /**
+     * Pushes every item that has nowhere to go to the back of a copper chest,
+     * keeping the deliverable ones - and the relative order within each group -
+     * up front.
+     *
+     * <p>{@link #promoteDeliverableItem} only ever swaps one stack, which works
+     * but has to be redone on every evaluation: each trip takes the front stack
+     * away, the blocked one behind it becomes the new front, and the swap runs
+     * again. Doing the whole chest once means a run of consecutive pickups is
+     * clean, and it is also why copper chests no longer run the generic tidy
+     * pass ({@code tidy.copper-chests: false}) - sorting by category would put
+     * the blocked stacks back in front.
+     *
+     * <p>Only runs when the front stack is actually blocked: with nothing
+     * stuck, the order is already what the next pickup wants and every call is
+     * a cheap early return.
+     */
+    private void demoteBlockedItems(Container container, ItemStack[] contents, ChestMemory memory,
+                                    ChestKey self, UnplaceableRegistry unplaceable, long now) {
+        // Reordering under an open window desyncs the client's view of the
+        // container, exactly like the single-swap version.
+        if (!container.getInventory().getViewers().isEmpty()) {
+            return;
+        }
+        int firstIndex = firstNonEmptyIndex(contents);
+        if (firstIndex < 0) {
+            return;
+        }
+        if (!isBlockedElsewhere(memory, self, unplaceable, contents[firstIndex].getType(), now)) {
+            return;
+        }
+
+        List<ItemStack> deliverable = new ArrayList<>(contents.length);
+        List<ItemStack> blocked = new ArrayList<>(contents.length);
+        for (ItemStack item : contents) {
+            if (item == null || item.getType() == Material.AIR) {
+                continue;
+            }
+            if (isBlockedElsewhere(memory, self, unplaceable, item.getType(), now)) {
+                blocked.add(item);
+            } else {
+                deliverable.add(item);
+            }
+        }
+        // All blocked: nothing to promote, and reordering would only churn the
+        // chest. All deliverable: cannot happen (the front stack was blocked).
+        if (deliverable.isEmpty() || blocked.isEmpty()) {
+            return;
+        }
+        if (alreadyInPickupOrder(contents, deliverable, blocked)) {
+            return;
+        }
+
+        ItemStack[] ordered = new ItemStack[contents.length];
+        int slot = 0;
+        for (ItemStack item : deliverable) {
+            ordered[slot++] = item;
+        }
+        for (ItemStack item : blocked) {
+            ordered[slot++] = item;
+        }
+        container.getInventory().setContents(ordered);
+
+        SimilarItems readability = similarItems.get();
+        if (readability != null && readability.debug()) {
+            Location loc = container.getLocation();
+            plugin.getLogger().info(String.format("[pickup] 沉底 %d 摞无处可放的物品，前排留给 %d 摞 (%d,%d,%d)",
+                    blocked.size(), deliverable.size(),
+                    loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+        }
+    }
+
+    /** True when the non-empty stacks already appear in {@code deliverable then
+     * blocked} order. Empty slots are skipped, so a hole in the middle of a
+     * chest does not by itself force a rewrite. */
+    private static boolean alreadyInPickupOrder(ItemStack[] contents,
+                                                List<ItemStack> deliverable, List<ItemStack> blocked) {
+        int index = 0;
+        for (List<ItemStack> group : List.of(deliverable, blocked)) {
+            for (ItemStack expected : group) {
+                while (index < contents.length && (contents[index] == null || contents[index].getType() == Material.AIR)) {
+                    index++;
+                }
+                if (index >= contents.length || contents[index] != expected) {
+                    return false;
+                }
+                index++;
+            }
+        }
+        return true;
+    }
+
     private static int firstNonEmptyIndex(ItemStack[] contents) {
         for (int i = 0; i < contents.length; i++) {
             if (contents[i] != null && contents[i].getType() != Material.AIR) {
@@ -669,8 +813,12 @@ public final class TargetValidationListener implements Listener {
     }
 
     private boolean isUnplaceable(UnplaceableRegistry unplaceable, Material type, long now) {
+        // Judged against the per-mark back-off window, not the raw configured
+        // TTL: a type that has failed four trips in a row should not be
+        // re-probed at the same 20-second cadence, but the first failure still
+        // has to expire fast enough to notice a chest placed next to the golem.
         return unplaceable.get(type)
-                .filter(mark -> !mark.isStale(config.get().unplaceableTtlSeconds(), now))
+                .filter(mark -> !mark.isStaleForRetry(config.get().unplaceableTtlSeconds(), now))
                 .isPresent();
     }
 
