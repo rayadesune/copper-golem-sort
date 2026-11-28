@@ -56,7 +56,7 @@ public final class GossipTask {
 			for (CopperGolem golem : golems)
 				revalidateUnplaceable(level, golem, now);
 
-			CarryWatch.tick(level);
+			CarryWatch.tick(level, golems);
 
 			if (CgpConfig.GOSSIP_ENABLED.get() && golems.size() >= 2)
 				gossip(level, golems);

@@ -146,6 +146,27 @@ public abstract class TransportItemsBetweenContainersMixin {
 		}
 	}
 
+	/**
+	 * Vanilla's "searched every candidate chest and none qualifies" cooldown. For a carry that has
+	 * never been accepted anywhere this is the earliest honest proof that no destination exists in
+	 * range, so dispose of the carry right away instead of idling out the hold timeout - the
+	 * fallback scan runs here, which is what keeps an item with no matching category from costing
+	 * half a minute of standstill each cycle.
+	 */
+	@Inject(method = "enterCooldownAfterNoMatchingTargetFound", at = @At("RETURN"))
+	private void cgp$onNoTargetCooldown(PathfinderMob body, CallbackInfo ci) {
+		if (!CgpConfig.ENABLED.get())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		if (!(golem.level() instanceof net.minecraft.server.level.ServerLevel level))
+			return;
+
+		CarryWatch.onNoTargetFound(level, golem);
+	}
+
 	/** A pickup succeeded: start the carry clock and remember which copper chest it came from. */
 	@Inject(method = "pickUpItems", at = @At("RETURN"))
 	private void cgp$notePickup(PathfinderMob body, Container container, CallbackInfo ci) {
