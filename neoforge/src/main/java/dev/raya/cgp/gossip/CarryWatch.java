@@ -2,8 +2,10 @@ package dev.raya.cgp.gossip;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 import dev.raya.cgp.CgpConfig;
@@ -12,12 +14,16 @@ import dev.raya.cgp.CgpMod;
 import dev.raya.cgp.Containers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * The one judge of "this carry is going nowhere".
@@ -56,8 +62,11 @@ public final class CarryWatch {
 
 	private static final class Carry {
 		Item item;
+		/** When the hand picked the stack up. Only ever reset by a give-up that could not store the
+		 * item - never by a chest merely saying yes. */
 		long since;
-		long lastAcceptedAt;
+		/** Has any chest accepted this carry yet? Chooses between the soft and the hard deadline. */
+		boolean hasValidTarget;
 		BlockPos origin;
 
 		Carry(Item item, long since, BlockPos origin) {
@@ -81,11 +90,29 @@ public final class CarryWatch {
 		CARRIES.put(golem, new Carry(hand.getItem(), System.currentTimeMillis(), origin));
 	}
 
-	/** Called whenever a chest agrees to take what the golem is carrying. */
+	/**
+	 * Called whenever a chest agrees to take what the golem is carrying. It does <b>not</b> extend
+	 * the deadline - it only switches the carry from the soft deadline to the hard one, exactly as
+	 * the original does. Letting it reset the clock instead means a chest the golem can see but
+	 * never actually walk to keeps saying yes forever, and the carry is never disposed of.
+	 */
 	public static void targetAccepted(CopperGolem golem) {
 		Carry carry = CARRIES.get(golem);
 		if (carry != null)
-			carry.lastAcceptedAt = System.currentTimeMillis();
+			carry.hasValidTarget = true;
+	}
+
+	/**
+	 * Called when the golem actually arrived and the deposit was refused. The acceptance it got
+	 * before walking was by definition stale (another golem filled the chest, or the category it
+	 * was remembered for is gone), so the carry drops back to the soft deadline instead of being
+	 * held for the hard one - two minutes of standing still per cycle is the bulk of a "stuck"
+	 * carry on a saturated base.
+	 */
+	public static void targetRejected(CopperGolem golem) {
+		Carry carry = CARRIES.get(golem);
+		if (carry != null)
+			carry.hasValidTarget = false;
 	}
 
 	/**
@@ -98,7 +125,7 @@ public final class CarryWatch {
 			return;
 
 		Carry carry = CARRIES.get(golem);
-		if (carry == null || carry.lastAcceptedAt != 0)
+		if (carry == null || carry.hasValidTarget)
 			return;
 
 		ItemStack hand = golem.getMainHandItem();
@@ -133,7 +160,13 @@ public final class CarryWatch {
 		if (CARRIES.isEmpty())
 			return;
 
-		long timeoutMillis = CgpConfig.HOLD_TIMEOUT_TICKS.get() * 50L;
+		// Two deadlines, both measured from the moment the hand picked the item up: the soft one
+		// while no chest has accepted it, four times that once one has. The hard one is what a
+		// golem needs when a chest keeps accepting and it still never arrives (blocked path, chest
+		// removed mid-trip, a container it can see but cannot walk to) - without it such a carry is
+		// held for good, and the copper chest it came from never drains.
+		long softMillis = Math.max(2000L, CgpConfig.HOLD_TIMEOUT_TICKS.get() * 50L);
+		long hardMillis = softMillis * 4L;
 
 		for (Map.Entry<CopperGolem, Carry> entry : Map.copyOf(CARRIES).entrySet()) {
 			CopperGolem golem = entry.getKey();
@@ -156,7 +189,8 @@ public final class CarryWatch {
 				continue;
 			}
 
-			if (now - carry.lastAcceptedAt < timeoutMillis)
+			long age = now - carry.since;
+			if (age < (carry.hasValidTarget ? hardMillis : softMillis))
 				continue;
 
 			giveUp(level, golem, carry, now);
@@ -166,15 +200,20 @@ public final class CarryWatch {
 	/**
 	 * Disposes of a carry that no chest would take.
 	 *
-	 * <p>Destination order, when {@code fallback-to-any-container} is on: any remembered,
-	 * still-loaded deposit chest with a free slot (nearest first) - that is the escape hatch that
-	 * keeps an item with no category match from cycling pick-up/give-up forever - then the copper
-	 * chest the stack came from.
+	 * <p>Order is Paper's, and it is the whole point: the copper chest the stack was picked from
+	 * first, then the golem's other copper chests by distance, then - only with
+	 * {@code fallback-to-any-container} - nearby chests and barrels. Handing the item back where it
+	 * came from is what keeps the unplaceable stuff visibly parked in the input chest (where the
+	 * pickup path then demotes it to the back slots) instead of being scattered into the sorted
+	 * storage chests, which would also teach the memory that those chests accept it.
+	 *
+	 * <p>{@code giveUpFallbackToAnyContainer} widens which blocks qualify, not the order - exactly
+	 * as in the original.
 	 *
 	 * <p>Whatever still does not fit stays in the golem's hand and the carry window resets, so the
 	 * attempt retries on the next pass. Nothing is ever dropped on the ground automatically: an
 	 * item that despawns while no chest happens to be loaded is silent data loss, and the retry
-	 * costs a memory scan every thirty seconds, which is nothing.
+	 * costs one chunk scan every thirty seconds, which is nothing.
 	 */
 	private static void giveUp(ServerLevel level, CopperGolem golem, Carry carry, long now) {
 		ItemStack held = golem.getMainHandItem().copy();
@@ -186,17 +225,11 @@ public final class CarryWatch {
 
 		ItemStack leftover = held;
 
-		if (CgpConfig.FALLBACK_TO_ANY_CONTAINER.get())
-			leftover = tryFallbackChests(level, golem, leftover);
-
-		BlockPos origin = carry.origin;
-		if (!leftover.isEmpty() && origin != null && level.isLoaded(origin)) {
-			BlockState state = level.getBlockState(origin);
-			Container container = Containers.fullView(level, origin, state);
-			if (container != null && !Containers.isViewed(level, origin, container)) {
-				leftover = insert(container, leftover);
-				container.setChanged();
-			}
+		for (StowCandidate candidate : stowCandidates(level, golem, carry.origin)) {
+			if (leftover.isEmpty())
+				break;
+			leftover = insert(candidate.container(), leftover);
+			candidate.container().setChanged();
 		}
 
 		if (leftover.isEmpty()) {
@@ -207,55 +240,72 @@ public final class CarryWatch {
 			// that has since been emptied or loaded gets another chance.
 			golem.setItemSlot(EquipmentSlot.MAINHAND, leftover);
 			carry.since = now;
+			carry.hasValidTarget = false;
 		}
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
 			CgpMod.LOGGER.info("[cgp] {} gave up on {} - {} (origin {})", golem.getName().getString(),
-				item, leftover.isEmpty() ? "stored" : "still carrying", origin);
+				item, leftover.isEmpty() ? "stored" : "still carrying", carry.origin);
+	}
+
+	private record StowCandidate(BlockPos pos, Container container, int rank) {
 	}
 
 	/**
-	 * Every remembered deposit chest that still has a recorded free slot, nearest first, inserted
-	 * into until the stack is gone. The recorded free slot can be stale - another golem may have
-	 * filled it since - so each chest is attempted and failures fall through to the next.
+	 * Containers to try when a golem gives up, best first: rank 0 is the copper chest the carry came
+	 * from, rank 1 the golem's other copper chests, rank 2 everything else that qualifies - each
+	 * group ordered by distance.
+	 *
+	 * <p>Copper chests always qualify; chests, trapped chests and barrels only with
+	 * {@code fallback-to-any-container}. Furnaces, hoppers, dispensers, brewing stands and shulker
+	 * boxes are deliberately excluded - they are machines or carried storage, and quietly inserting
+	 * a stack into one would break whatever the player built.
+	 *
+	 * <p>Scans the 3x3 chunks around the golem and skips any chunk that is not already loaded:
+	 * pulling chunks off disk inside an AI tick would cost far more than the cleanup is worth.
 	 */
-	private static ItemStack tryFallbackChests(ServerLevel level, CopperGolem golem, ItemStack stack) {
-		var memory = dev.raya.cgp.memory.GolemMemoryStore.memoryOf(golem).asMap();
+	private static List<StowCandidate> stowCandidates(ServerLevel level, CopperGolem golem, BlockPos origin) {
+		BlockPos center = golem.blockPosition();
+		int centerX = center.getX() >> 4;
+		int centerZ = center.getZ() >> 4;
+		boolean anyContainer = CgpConfig.FALLBACK_TO_ANY_CONTAINER.get();
 
-		record Candidate(BlockPos pos, double distance) {
+		List<StowCandidate> found = new ArrayList<>();
+		Set<BlockPos> seen = new HashSet<>();
+
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				LevelChunk chunk = level.getChunkSource().getChunkNow(centerX + dx, centerZ + dz);
+				if (chunk == null)
+					continue;
+
+				for (BlockEntity blockEntity : chunk.getBlockEntities().values()) {
+					BlockPos pos = blockEntity.getBlockPos();
+					if (!seen.add(pos))
+						continue;
+
+					BlockState state = level.getBlockState(pos);
+					int rank;
+					if (state.is(BlockTags.COPPER_CHESTS))
+						rank = 1;
+					else if (anyContainer
+						&& (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST) || state.is(Blocks.BARREL)))
+						rank = 2;
+					else
+						continue;
+
+					Container container = Containers.fullView(level, pos, state);
+					if (container == null || Containers.isViewed(level, pos, container))
+						continue;
+
+					found.add(new StowCandidate(pos.immutable(), container, pos.equals(origin) ? 0 : rank));
+				}
+			}
 		}
 
-		List<Candidate> candidates = new ArrayList<>();
-		for (var entry : memory.values()) {
-			if (!entry.isDepositTarget() || !entry.hasFreeSlot())
-				continue;
-			if (!entry.key().dimension().equals(level.dimension().identifier()))
-				continue;
-
-			BlockPos pos = new BlockPos(entry.key().x(), entry.key().y(), entry.key().z());
-			if (!level.isLoaded(pos))
-				continue;
-
-			candidates.add(new Candidate(pos, pos.distSqr(golem.blockPosition())));
-		}
-
-		candidates.sort(Comparator.comparingDouble(Candidate::distance));
-
-		ItemStack leftover = stack;
-		for (Candidate candidate : candidates) {
-			if (leftover.isEmpty())
-				break;
-
-			BlockState state = level.getBlockState(candidate.pos());
-			Container container = Containers.fullView(level, candidate.pos(), state);
-			if (container == null || Containers.isViewed(level, candidate.pos(), container))
-				continue;
-
-			leftover = insert(container, leftover);
-			container.setChanged();
-		}
-
-		return leftover;
+		found.sort(Comparator.comparingInt(StowCandidate::rank)
+			.thenComparingDouble(candidate -> candidate.pos().distSqr(center)));
+		return found;
 	}
 
 	/** Fills matching stacks first, then empty slots. Returns what did not fit. */

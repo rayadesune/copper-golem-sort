@@ -53,8 +53,10 @@ public final class CgpConfig {
 		b.pop();
 
 		b.push("memory");
-		MEMORY_MAX_ENTRIES = b.comment("Upper bound on remembered chests per golem.")
-			.defineInRange("max-entries-per-golem", 32, 1, 512);
+		MEMORY_MAX_ENTRIES = b.comment("Upper bound on remembered chests per golem. Must exceed the number of "
+				+ "chests in range, otherwise the golem visits chests it has already forgotten. The base this "
+				+ "was tuned on has 51.")
+			.defineInRange("max-entries-per-golem", 128, 1, 512);
 		MEMORY_TTL_SECONDS = b.comment("Forget a chest after this long without visiting it.")
 			.defineInRange("entry-ttl-seconds", 1800, 30, 86400);
 		b.pop();

@@ -18,6 +18,7 @@ import net.minecraft.world.entity.animal.golem.CopperGolem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -115,6 +116,9 @@ public abstract class TransportItemsBetweenContainersMixin {
 			if (pos != null)
 				ContainerTidy.schedule(golem.level(), pos);
 		} else {
+			// Arrived and refused: the acceptance that authorised the walk is stale, so drop the
+			// carry back to the soft deadline (Paper's noteDepositRejected) and stop carrying it.
+			CarryWatch.targetRejected(golem);
 			CgpHandler.markUnplaceable(golem, before.getItem());
 		}
 	}
@@ -167,7 +171,12 @@ public abstract class TransportItemsBetweenContainersMixin {
 		CarryWatch.onNoTargetFound(level, golem);
 	}
 
-	/** A pickup succeeded: start the carry clock and remember which copper chest it came from. */
+	/** A pickup succeeded: start the carry clock and remember which copper chest it came from.
+	 *
+	 * <p>The container itself is the authoritative answer for a single copper chest (it *is* the
+	 * block entity); {@code CgpTargets} is only the fallback, because a double chest's
+	 * {@code CompoundContainer} has no position of its own. A give-up puts the stack back at this
+	 * position, so getting it wrong means the item migrates between copper chests. */
 	@Inject(method = "pickUpItems", at = @At("RETURN"))
 	private void cgp$notePickup(PathfinderMob body, Container container, CallbackInfo ci) {
 		if (!CgpConfig.ENABLED.get())
@@ -179,6 +188,9 @@ public abstract class TransportItemsBetweenContainersMixin {
 		if (golem.getMainHandItem().isEmpty())
 			return;
 
-		CarryWatch.onPickup(golem, CgpTargets.lastOf(golem));
+		BlockPos origin = container instanceof ChestBlockEntity chest
+			? chest.getBlockPos()
+			: CgpTargets.lastOf(golem);
+		CarryWatch.onPickup(golem, origin);
 	}
 }
