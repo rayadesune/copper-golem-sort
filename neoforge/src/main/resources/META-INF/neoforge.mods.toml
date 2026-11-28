@@ -1,0 +1,28 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "cgp"
+version = "${file.jarVersion}"
+displayName = "Copper Golem Sort"
+authors = "raya (original design: Craftekture)"
+description = '''
+Gives copper golems a persistent memory of what each chest holds, lets them share it,
+accepts same-category items in a chest, and tidies the target container after deposit.
+'''
+
+[[mixins]]
+config = "cgp.mixins.json"
+
+[[dependencies.cgp]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.3.0,)"
+ordering = "NONE"
+
+[[dependencies.cgp]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.3]"
+ordering = "NONE"

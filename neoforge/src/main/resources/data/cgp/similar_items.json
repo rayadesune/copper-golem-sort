@@ -1,0 +1,586 @@
+{
+ "groups": [
+  {
+   "name": "羊毛",
+   "items": [
+    "#minecraft:wool"
+   ]
+  },
+  {
+   "name": "羊毛地毯",
+   "items": [
+    "#minecraft:wool_carpets"
+   ]
+  },
+  {
+   "name": "羊毛台阶",
+   "items": [
+    "#minecraft:wool_slabs"
+   ]
+  },
+  {
+   "name": "羊毛楼梯",
+   "items": [
+    "#minecraft:wool_stairs"
+   ]
+  },
+  {
+   "name": "软垫",
+   "items": [
+    "#minecraft:cushions"
+   ]
+  },
+  {
+   "name": "床",
+   "items": [
+    "#minecraft:beds"
+   ]
+  },
+  {
+   "name": "旗帜",
+   "items": [
+    "#minecraft:banners"
+   ]
+  },
+  {
+   "name": "蜡烛",
+   "items": [
+    "#minecraft:candles"
+   ]
+  },
+  {
+   "name": "陶瓦",
+   "items": [
+    "#minecraft:terracotta"
+   ]
+  },
+  {
+   "name": "混凝土",
+   "items": [
+    "#minecraft:concrete"
+   ]
+  },
+  {
+   "name": "混凝土粉末",
+   "items": [
+    "#minecraft:concrete_powders"
+   ]
+  },
+  {
+   "name": "带釉陶瓦",
+   "items": [
+    "#minecraft:glazed_terracotta"
+   ]
+  },
+  {
+   "name": "潜影盒",
+   "items": [
+    "#minecraft:shulker_boxes"
+   ]
+  },
+  {
+   "name": "收纳袋",
+   "items": [
+    "#minecraft:bundles"
+   ]
+  },
+  {
+   "name": "挽具",
+   "items": [
+    "#minecraft:harnesses"
+   ]
+  },
+  {
+   "name": "染料",
+   "items": [
+    "#minecraft:dyes",
+    "minecraft:bone_meal",
+    "minecraft:ink_sac",
+    "minecraft:lapis_lazuli",
+    "minecraft:cocoa_beans"
+   ]
+  },
+  {
+   "name": "玻璃",
+   "items": [
+    "minecraft:glass",
+    "minecraft:glass_pane",
+    "minecraft:white_stained_glass",
+    "minecraft:white_stained_glass_pane",
+    "minecraft:orange_stained_glass",
+    "minecraft:orange_stained_glass_pane",
+    "minecraft:magenta_stained_glass",
+    "minecraft:magenta_stained_glass_pane",
+    "minecraft:light_blue_stained_glass",
+    "minecraft:light_blue_stained_glass_pane",
+    "minecraft:yellow_stained_glass",
+    "minecraft:yellow_stained_glass_pane",
+    "minecraft:lime_stained_glass",
+    "minecraft:lime_stained_glass_pane",
+    "minecraft:pink_stained_glass",
+    "minecraft:pink_stained_glass_pane",
+    "minecraft:gray_stained_glass",
+    "minecraft:gray_stained_glass_pane",
+    "minecraft:light_gray_stained_glass",
+    "minecraft:light_gray_stained_glass_pane",
+    "minecraft:cyan_stained_glass",
+    "minecraft:cyan_stained_glass_pane",
+    "minecraft:purple_stained_glass",
+    "minecraft:purple_stained_glass_pane",
+    "minecraft:blue_stained_glass",
+    "minecraft:blue_stained_glass_pane",
+    "minecraft:brown_stained_glass",
+    "minecraft:brown_stained_glass_pane",
+    "minecraft:green_stained_glass",
+    "minecraft:green_stained_glass_pane",
+    "minecraft:red_stained_glass",
+    "minecraft:red_stained_glass_pane",
+    "minecraft:black_stained_glass",
+    "minecraft:black_stained_glass_pane"
+   ]
+  },
+  {
+   "name": "木板",
+   "items": [
+    "#minecraft:planks"
+   ]
+  },
+  {
+   "name": "原木",
+   "items": [
+    "#minecraft:logs"
+   ]
+  },
+  {
+   "name": "树苗",
+   "items": [
+    "#minecraft:saplings"
+   ]
+  },
+  {
+   "name": "树叶",
+   "items": [
+    "#minecraft:leaves"
+   ]
+  },
+  {
+   "name": "竹块",
+   "items": [
+    "#minecraft:bamboo_blocks"
+   ]
+  },
+  {
+   "name": "木按钮",
+   "items": [
+    "#minecraft:wooden_buttons"
+   ]
+  },
+  {
+   "name": "石按钮",
+   "items": [
+    "#minecraft:stone_buttons"
+   ]
+  },
+  {
+   "name": "木压力板",
+   "items": [
+    "#minecraft:wooden_pressure_plates"
+   ]
+  },
+  {
+   "name": "木门",
+   "items": [
+    "#minecraft:wooden_doors"
+   ]
+  },
+  {
+   "name": "木活板门",
+   "items": [
+    "#minecraft:wooden_trapdoors"
+   ]
+  },
+  {
+   "name": "木楼梯",
+   "items": [
+    "#minecraft:wooden_stairs"
+   ]
+  },
+  {
+   "name": "木台阶",
+   "items": [
+    "#minecraft:wooden_slabs"
+   ]
+  },
+  {
+   "name": "木栅栏",
+   "items": [
+    "#minecraft:wooden_fences"
+   ]
+  },
+  {
+   "name": "木栅栏门",
+   "items": [
+    "#minecraft:fence_gates"
+   ]
+  },
+  {
+   "name": "悬挂木牌",
+   "items": [
+    "#minecraft:hanging_signs"
+   ]
+  },
+  {
+   "name": "木架",
+   "items": [
+    "#minecraft:wooden_shelves"
+   ]
+  },
+  {
+   "name": "所有台阶",
+   "items": [
+    "#minecraft:slabs"
+   ]
+  },
+  {
+   "name": "所有楼梯",
+   "items": [
+    "#minecraft:stairs"
+   ]
+  },
+  {
+   "name": "所有墙",
+   "items": [
+    "#minecraft:walls"
+   ]
+  },
+  {
+   "name": "石砖",
+   "items": [
+    "#minecraft:stone_bricks"
+   ]
+  },
+  {
+   "name": "铁砧",
+   "items": [
+    "#minecraft:anvil"
+   ]
+  },
+  {
+   "name": "铁轨",
+   "items": [
+    "#minecraft:rails"
+   ]
+  },
+  {
+   "name": "砂岩块",
+   "items": [
+    "minecraft:sandstone",
+    "minecraft:cut_sandstone",
+    "minecraft:chiseled_sandstone",
+    "minecraft:smooth_sandstone"
+   ]
+  },
+  {
+   "name": "红砂岩块",
+   "items": [
+    "minecraft:red_sandstone",
+    "minecraft:cut_red_sandstone",
+    "minecraft:chiseled_red_sandstone",
+    "minecraft:smooth_red_sandstone"
+   ]
+  },
+  {
+   "name": "矿石",
+   "items": [
+    "#minecraft:ores"
+   ]
+  },
+  {
+   "name": "铜块",
+   "items": [
+    "#minecraft:copper"
+   ]
+  },
+  {
+   "name": "铜箱",
+   "items": [
+    "#minecraft:copper_chests"
+   ]
+  },
+  {
+   "name": "避雷针",
+   "items": [
+    "#minecraft:lightning_rods"
+   ]
+  },
+  {
+   "name": "铜傀儡雕像",
+   "items": [
+    "#minecraft:copper_golem_statues"
+   ]
+  },
+  {
+   "name": "灯笼",
+   "items": [
+    "#minecraft:lanterns"
+   ]
+  },
+  {
+   "name": "剑",
+   "items": [
+    "#minecraft:swords"
+   ]
+  },
+  {
+   "name": "斧",
+   "items": [
+    "#minecraft:axes"
+   ]
+  },
+  {
+   "name": "镐",
+   "items": [
+    "#minecraft:pickaxes"
+   ]
+  },
+  {
+   "name": "锹",
+   "items": [
+    "#minecraft:shovels"
+   ]
+  },
+  {
+   "name": "锄",
+   "items": [
+    "#minecraft:hoes"
+   ]
+  },
+  {
+   "name": "矛",
+   "items": [
+    "#minecraft:spears"
+   ]
+  },
+  {
+   "name": "头盔",
+   "items": [
+    "#minecraft:head_armor"
+   ]
+  },
+  {
+   "name": "胸甲",
+   "items": [
+    "#minecraft:chest_armor"
+   ]
+  },
+  {
+   "name": "护腿",
+   "items": [
+    "#minecraft:leg_armor"
+   ]
+  },
+  {
+   "name": "靴子",
+   "items": [
+    "#minecraft:foot_armor"
+   ]
+  },
+  {
+   "name": "头颅",
+   "items": [
+    "#minecraft:skulls"
+   ]
+  },
+  {
+   "name": "箭",
+   "items": [
+    "#minecraft:arrows"
+   ]
+  },
+  {
+   "name": "煤炭",
+   "items": [
+    "#minecraft:coals"
+   ]
+  },
+  {
+   "name": "蛋",
+   "items": [
+    "#minecraft:eggs"
+   ]
+  },
+  {
+   "name": "书与笔",
+   "items": [
+    "#minecraft:lectern_books"
+   ]
+  },
+  {
+   "name": "书籍",
+   "items": [
+    "#minecraft:bookshelf_books"
+   ]
+  },
+  {
+   "name": "陶片",
+   "items": [
+    "#minecraft:decorated_pot_sherds"
+   ]
+  },
+  {
+   "name": "船",
+   "items": [
+    "#minecraft:boats"
+   ]
+  },
+  {
+   "name": "唱片",
+   "items": [
+    "minecraft:music_disc_13",
+    "minecraft:music_disc_cat",
+    "minecraft:music_disc_blocks",
+    "minecraft:music_disc_chirp",
+    "minecraft:music_disc_far",
+    "minecraft:music_disc_mall",
+    "minecraft:music_disc_mellohi",
+    "minecraft:music_disc_stal",
+    "minecraft:music_disc_strad",
+    "minecraft:music_disc_ward",
+    "minecraft:music_disc_11",
+    "minecraft:music_disc_wait",
+    "minecraft:music_disc_otherside",
+    "minecraft:music_disc_5",
+    "minecraft:music_disc_pigstep",
+    "minecraft:music_disc_relic",
+    "minecraft:music_disc_creator",
+    "minecraft:music_disc_creator_music_box",
+    "minecraft:music_disc_precipice",
+    "minecraft:music_disc_bounce",
+    "minecraft:music_disc_lava_chicken",
+    "minecraft:music_disc_tears"
+   ]
+  },
+  {
+   "name": "水桶",
+   "items": [
+    "minecraft:water_bucket",
+    "minecraft:cod_bucket",
+    "minecraft:salmon_bucket",
+    "minecraft:pufferfish_bucket",
+    "minecraft:tropical_fish_bucket",
+    "minecraft:axolotl_bucket",
+    "minecraft:tadpole_bucket",
+    "minecraft:sulfur_cube_bucket"
+   ]
+  },
+  {
+   "name": "药水",
+   "items": [
+    "minecraft:potion",
+    "minecraft:splash_potion",
+    "minecraft:lingering_potion"
+   ]
+  },
+  {
+   "name": "紫水晶芽",
+   "items": [
+    "minecraft:small_amethyst_bud",
+    "minecraft:medium_amethyst_bud",
+    "minecraft:large_amethyst_bud",
+    "minecraft:amethyst_cluster"
+   ]
+  },
+  {
+   "name": "小花",
+   "items": [
+    "#minecraft:small_flowers"
+   ]
+  },
+  {
+   "name": "高花",
+   "items": [
+    "minecraft:sunflower",
+    "minecraft:lilac",
+    "minecraft:rose_bush",
+    "minecraft:peony"
+   ]
+  },
+  {
+   "name": "生肉",
+   "items": [
+    "minecraft:beef",
+    "minecraft:porkchop",
+    "minecraft:chicken",
+    "minecraft:mutton",
+    "minecraft:rabbit"
+   ]
+  },
+  {
+   "name": "熟肉",
+   "items": [
+    "minecraft:cooked_beef",
+    "minecraft:cooked_porkchop",
+    "minecraft:cooked_chicken",
+    "minecraft:cooked_mutton",
+    "minecraft:cooked_rabbit"
+   ]
+  },
+  {
+   "name": "生鱼",
+   "items": [
+    "minecraft:cod",
+    "minecraft:salmon",
+    "minecraft:tropical_fish",
+    "minecraft:pufferfish"
+   ]
+  },
+  {
+   "name": "熟鱼",
+   "items": [
+    "minecraft:cooked_cod",
+    "minecraft:cooked_salmon"
+   ]
+  },
+  {
+   "name": "作物",
+   "items": [
+    "minecraft:wheat",
+    "minecraft:carrot",
+    "minecraft:potato",
+    "minecraft:baked_potato",
+    "minecraft:poisonous_potato",
+    "minecraft:golden_carrot",
+    "minecraft:beetroot",
+    "minecraft:pumpkin",
+    "minecraft:melon_slice",
+    "minecraft:sweet_berries",
+    "minecraft:glow_berries"
+   ]
+  },
+  {
+   "name": "种子",
+   "items": [
+    "minecraft:wheat_seeds",
+    "minecraft:beetroot_seeds",
+    "minecraft:melon_seeds",
+    "minecraft:pumpkin_seeds",
+    "minecraft:torchflower_seeds",
+    "minecraft:pitcher_pod"
+   ]
+  },
+  {
+   "name": "种植材料",
+   "items": [
+    "minecraft:sugar_cane",
+    "minecraft:bamboo",
+    "minecraft:kelp",
+    "minecraft:dried_kelp",
+    "minecraft:cactus",
+    "minecraft:cactus_flower",
+    "minecraft:cocoa_beans",
+    "minecraft:nether_wart",
+    "minecraft:sea_pickle"
+   ]
+  }
+ ]
+}

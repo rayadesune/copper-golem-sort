@@ -26,3 +26,4 @@ __pycache__/
 # Built jars are release artifacts, not source
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+!**/gradle/wrapper/gradle-wrapper.jar

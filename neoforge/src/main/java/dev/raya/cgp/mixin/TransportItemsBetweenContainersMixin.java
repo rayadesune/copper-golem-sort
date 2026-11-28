@@ -1,0 +1,163 @@
+package dev.raya.cgp.mixin;
+
+import java.util.Set;
+
+import dev.raya.cgp.CgpConfig;
+import dev.raya.cgp.CgpHandler;
+import dev.raya.cgp.CgpTargets;
+import dev.raya.cgp.gossip.CarryWatch;
+import dev.raya.cgp.memory.ChestKey;
+import dev.raya.cgp.tidy.ContainerTidy;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.behavior.TransportItemsBetweenContainers;
+import net.minecraft.world.entity.animal.golem.CopperGolem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.AABB;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/**
+ * Every decision the Paper plugin reached through a dedicated event, plus the two outcomes it could
+ * only infer, wrapped around the private helpers of {@link TransportItemsBetweenContainers}:
+ *
+ * <ul>
+ *   <li>{@code matchesLeavingItemsRequirement} - "does this chest accept what I am carrying".
+ *       Paper fires {@code ItemTransportingEntitySortEvent} from here.</li>
+ *   <li>{@code isTargetValidToPick} - "which chest should I walk to". Paper fires
+ *       {@code ItemTransportingEntityValidateTargetEvent} from here, which is also where the plugin
+ *       records what each chest holds and reorders a copper chest.</li>
+ *   <li>{@code addItemsToContainer} - the only observable deposit outcome (did the stack actually
+ *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" versus "mark the
+ *       item as having nowhere to go".</li>
+ *   <li>{@code pickUpItems} - both ends of a pickup: refuse a stack the golem already gave up on,
+ *       and remember where the carried stack came from so a give-up can put it back.</li>
+ * </ul>
+ *
+ * The injections only ever turn a "no" into a "yes", drop a candidate vanilla would have walked to,
+ * or record what happened - anything the mod does not care about keeps vanilla behaviour exactly.
+ */
+@Mixin(TransportItemsBetweenContainers.class)
+public abstract class TransportItemsBetweenContainersMixin {
+
+	@Inject(method = "matchesLeavingItemsRequirement", at = @At("RETURN"), cancellable = true)
+	private static void cgp$acceptSameCategory(PathfinderMob body, Container container,
+		CallbackInfoReturnable<Boolean> cir) {
+		if (cir.getReturnValue())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		if (CgpHandler.acceptsDeposit(golem, container))
+			cir.setReturnValue(true);
+	}
+
+	@Inject(method = "isTargetValidToPick", at = @At("RETURN"), cancellable = true)
+	private void cgp$rememberAndFilter(PathfinderMob body, Level level, BlockEntity blockEntity,
+		Set<GlobalPos> visitedPositions, Set<GlobalPos> unreachablePositions, AABB searchArea,
+		CallbackInfoReturnable<TransportItemsBetweenContainers.TransportItemTarget> cir) {
+
+		TransportItemsBetweenContainers.TransportItemTarget target = cir.getReturnValue();
+		if (target == null)
+			return;
+
+		if (!CgpConfig.ENABLED.get())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		BlockPos pos = target.pos();
+		ChestKey key = ChestKey.of(level, pos);
+		boolean copperChest = target.state().is(BlockTags.COPPER_CHESTS);
+
+		if (!CgpHandler.worthVisiting(golem, target.container(), key, copperChest, System.currentTimeMillis()))
+			cir.setReturnValue(null);
+	}
+
+	/**
+	 * The one place a deposit outcome is actually observable. {@code addItemsToContainer} is what
+	 * moves the stack, and it runs before {@code putDownItem} writes the remainder back onto the
+	 * golem, so {@code body.getMainHandItem()} still holds the pre-deposit count here.
+	 *
+	 * <p>Fewer items on hand afterwards means the chest took the load - that is when a tidy pass is
+	 * queued (vanilla drops at most 16 per trip into the frontmost slot, so four trips leave four
+	 * fragments behind). An unchanged count means the chest refused: the item is marked as
+	 * unplaceable so the golem stops carrying it around and, by gossip, so do its neighbours.
+	 */
+	@Inject(method = "addItemsToContainer", at = @At("RETURN"))
+	private static void cgp$noteDeposit(PathfinderMob body, Container container,
+		CallbackInfoReturnable<ItemStack> cir) {
+		if (!CgpConfig.ENABLED.get())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		ItemStack before = golem.getMainHandItem();
+		if (before.isEmpty())
+			return;
+
+		ItemStack after = cir.getReturnValue();
+		if (after.getCount() < before.getCount()) {
+			CgpHandler.clearUnplaceable(golem, before.getItem());
+
+			BlockPos pos = CgpTargets.lastOf(golem);
+			if (pos != null)
+				ContainerTidy.schedule(golem.level(), pos);
+		} else {
+			CgpHandler.markUnplaceable(golem, before.getItem());
+		}
+	}
+
+	/**
+	 * Vanilla only ever takes whatever sits in the first non-empty slot, so a stack that is known
+	 * to have nowhere to go would be picked up again and again. Refusing it here is what makes a
+	 * copper chest drain in a useful order instead of cycling one stuck stack forever - the same
+	 * job {@code demoteBlockedItems} does by reordering, from the other side.
+	 */
+	@Inject(method = "pickUpItems", at = @At("HEAD"), cancellable = true)
+	private void cgp$skipBlockedPickup(PathfinderMob body, Container container, CallbackInfo ci) {
+		if (!CgpConfig.ENABLED.get())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		if (!golem.getMainHandItem().isEmpty())
+			return;
+
+		for (int slot = 0; slot < container.getContainerSize(); slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (stack.isEmpty())
+				continue;
+			if (CgpHandler.isUnplaceableNow(golem, stack.getItem()))
+				ci.cancel();
+			return;
+		}
+	}
+
+	/** A pickup succeeded: start the carry clock and remember which copper chest it came from. */
+	@Inject(method = "pickUpItems", at = @At("RETURN"))
+	private void cgp$notePickup(PathfinderMob body, Container container, CallbackInfo ci) {
+		if (!CgpConfig.ENABLED.get())
+			return;
+
+		if (!(body instanceof CopperGolem golem))
+			return;
+
+		if (golem.getMainHandItem().isEmpty())
+			return;
+
+		CarryWatch.onPickup(golem, CgpTargets.lastOf(golem));
+	}
+}

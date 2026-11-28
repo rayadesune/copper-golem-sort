@@ -4,6 +4,8 @@
 
 A Paper plugin that gives Copper Golems a **persistent memory** of what each chest holds, lets them **share it with each other**, deposits items **by category** instead of by exact type, and **tidies the chest** afterwards.
 
+> **Two platforms, one repository.** The root is the Paper plugin. [`neoforge/`](neoforge) is the NeoForge 26.3 port of the same feature set — it needs mixins because NeoForge has no `ItemTransportingEntity*` events. Each side builds independently: `./gradlew build` at the root (Paper), `cd neoforge && ./gradlew build` (mod). See [`neoforge/README.md`](neoforge/README.md) for what differs.
+
 > **Independently maintained.** This started as a fork of [Craftekture/Copper-Golem-Patch](https://github.com/Craftekture/Copper-Golem-Patch) 0.2.0 (MIT). Upstream has not been touched since 2026-08-04, so this repository is the active line: fixes, features and new-version support all land here. Original design by Craftekture; see [CHANGELOG.md](CHANGELOG.md) for everything added since.
 
 ![Copper Golem Sort](Images/copper-golem-sort.png)

@@ -1,0 +1,35 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev' version "${mdg_version}"
+}
+
+group = project.group_name
+version = "${mod_version}+${minecraft_version}"
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+neoForge {
+	version = project.neoforge_version
+
+	mods {
+		"${mod_id}" {
+			sourceSet sourceSets.main
+		}
+	}
+
+	runs {
+		client {
+			client()
+			gameDirectory = project.file('run')
+		}
+		server {
+			server()
+			gameDirectory = project.file('run-server')
+			programArgument 'nogui'
+		}
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+}
