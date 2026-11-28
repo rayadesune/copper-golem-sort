@@ -345,6 +345,12 @@ public final class CgpHandler {
 	 *
 	 * <p>Exact matches count even in a full chest (an existing stack can still grow), which mirrors
 	 * vanilla's own leaving-items rule.
+	 *
+	 * <p>An empty chest is deliberately not counted, even though it would accept anything. Every
+	 * remembered type would claim it at the same time, so each claim would make all the others look
+	 * like they already have a home and nothing would ever be demoted - one empty chest the golems
+	 * could not reach stalled sorting outright. Emptiness still makes a chest worth visiting; that
+	 * is a reason to walk somewhere, not evidence about where a particular item belongs.
 	 */
 	private static boolean isDeliverable(ChestMemory memory, ChestKey self, Item item) {
 		SimilarItems similarity = CgpMod.similarItems();
@@ -361,7 +367,7 @@ public final class CgpHandler {
 			if (!entry.hasFreeSlot())
 				continue;
 			if (entry.isEmpty())
-				return true;
+				continue;
 			if (similarity.enabled() && similarity.sharesGroupWithAny(item, entry.allItems()))
 				return true;
 		}
