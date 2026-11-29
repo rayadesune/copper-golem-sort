@@ -455,7 +455,60 @@
 				"minecraft:tropical_fish_bucket",
 				"minecraft:axolotl_bucket",
 				"minecraft:tadpole_bucket",
-				"minecraft:sulfur_cube_bucket"
+				"minecraft:sulfur_cube_bucket",
+				"minecraft:powder_snow_bucket",
+				"minecraft:milk_bucket",
+				"minecraft:lava_bucket"
+			]
+		},
+		{
+			"name": "门",
+			"items": [
+				"#minecraft:wooden_doors",
+				"minecraft:iron_door",
+				"minecraft:copper_door"
+			]
+		},
+		{
+			"name": "南瓜",
+			"items": [
+				"minecraft:pumpkin",
+				"minecraft:carved_pumpkin",
+				"minecraft:jack_o_lantern"
+			]
+		},
+		{
+			"name": "深暗之域",
+			"items": [
+				"minecraft:sculk",
+				"minecraft:sculk_vein",
+				"minecraft:sculk_catalyst",
+				"minecraft:sculk_sensor",
+				"minecraft:calibrated_sculk_sensor",
+				"minecraft:sculk_shrieker",
+				"minecraft:echo_shard"
+			]
+		},
+		{
+			"name": "紫珀",
+			"items": [
+				"minecraft:purpur_block",
+				"minecraft:purpur_pillar",
+				"minecraft:purpur_stairs",
+				"minecraft:purpur_slab"
+			]
+		},
+		{
+			"name": "暮色森林",
+			"items": [
+				"twilightforest:naga_scale",
+				"twilightforest:naga_trophy",
+				"twilightforest:canopy_sapling",
+				"twilightforest:canopy_chest",
+				"twilightforest:brittle_potion_flask",
+				"twilightforest:raven_feather",
+				"twilightforest:emperors_cloth",
+				"twilightforest:lich_trophy"
 			]
 		},
 		{
