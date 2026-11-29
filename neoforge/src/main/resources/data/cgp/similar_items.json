@@ -290,6 +290,83 @@
 			]
 		},
 		{
+			"name": "铁",
+			"items": [
+				"minecraft:raw_iron",
+				"minecraft:iron_ingot",
+				"minecraft:iron_nugget",
+				"minecraft:iron_block"
+			]
+		},
+		{
+			"name": "铜",
+			"items": [
+				"minecraft:raw_copper",
+				"minecraft:copper_ingot",
+				"minecraft:copper_nugget",
+				"minecraft:copper_block"
+			]
+		},
+		{
+			"name": "金",
+			"items": [
+				"minecraft:raw_gold",
+				"minecraft:gold_ingot",
+				"minecraft:gold_nugget",
+				"minecraft:gold_block"
+			]
+		},
+		{
+			"name": "钻石",
+			"items": [
+				"minecraft:diamond",
+				"minecraft:diamond_block"
+			]
+		},
+		{
+			"name": "绿宝石",
+			"items": [
+				"minecraft:emerald",
+				"minecraft:emerald_block"
+			]
+		},
+		{
+			"name": "青金石",
+			"items": [
+				"minecraft:lapis_lazuli",
+				"minecraft:lapis_block"
+			]
+		},
+		{
+			"name": "红石",
+			"items": [
+				"minecraft:redstone",
+				"minecraft:redstone_block"
+			]
+		},
+		{
+			"name": "石英",
+			"items": [
+				"minecraft:quartz",
+				"minecraft:quartz_block"
+			]
+		},
+		{
+			"name": "紫水晶",
+			"items": [
+				"minecraft:amethyst_shard",
+				"minecraft:amethyst_block"
+			]
+		},
+		{
+			"name": "下界合金",
+			"items": [
+				"minecraft:netherite_scrap",
+				"minecraft:netherite_ingot",
+				"minecraft:netherite_block"
+			]
+		},
+		{
 			"name": "铜块",
 			"items": [
 				"#minecraft:copper"
@@ -334,7 +411,8 @@
 		{
 			"name": "煤炭",
 			"items": [
-				"#minecraft:coals"
+				"#minecraft:coals",
+				"minecraft:coal_block"
 			]
 		},
 		{
