@@ -641,6 +641,22 @@
 			]
 		},
 		{
+			"name": "坐骑铠",
+			"items": [
+				"minecraft:leather_horse_armor",
+				"minecraft:copper_horse_armor",
+				"minecraft:iron_horse_armor",
+				"minecraft:golden_horse_armor",
+				"minecraft:diamond_horse_armor",
+				"minecraft:netherite_horse_armor",
+				"minecraft:copper_nautilus_armor",
+				"minecraft:iron_nautilus_armor",
+				"minecraft:golden_nautilus_armor",
+				"minecraft:diamond_nautilus_armor",
+				"minecraft:netherite_nautilus_armor"
+			]
+		},
+		{
 			"name": "低频杂物",
 			"items": [
 				"#minecraft:rails",
@@ -651,10 +667,6 @@
 				"minecraft:saddle",
 				"minecraft:name_tag",
 				"minecraft:lead",
-				"minecraft:leather_horse_armor",
-				"minecraft:iron_horse_armor",
-				"minecraft:golden_horse_armor",
-				"minecraft:diamond_horse_armor",
 				"minecraft:music_disc_13",
 				"minecraft:music_disc_bounce",
 				"minecraft:music_disc_cat",
