@@ -8,6 +8,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -29,6 +30,10 @@ public class CgpMod {
 	private static volatile SimilarItems similarItems = SimilarItems.disabled();
 
 	public CgpMod(IEventBus modBus, ModContainer container) {
+		// Own file with a hard 8 MB x 3 budget. latest.log has no cap, and this module's per-chest
+		// skip log once produced 170 MB in a single morning.
+		ModLog.init(FMLPaths.GAMEDIR.get().resolve("logs").toFile(), "cgp", 8L << 20, 2);
+
 		container.registerConfig(ModConfig.Type.LOCAL, CgpConfig.SPEC);
 		NeoForge.EVENT_BUS.addListener(CgpMod::onServerAboutToStart);
 		NeoForge.EVENT_BUS.addListener(CgpMod::onServerTick);

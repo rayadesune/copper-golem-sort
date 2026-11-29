@@ -10,6 +10,7 @@ import java.util.WeakHashMap;
 
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpHandler;
+import dev.raya.cgp.ModLog;
 import dev.raya.cgp.CgpMod;
 import dev.raya.cgp.Containers;
 import net.minecraft.core.BlockPos;
@@ -153,7 +154,7 @@ public final class CarryWatch {
 			CARRIES.put(golem, new Carry(hand.getItem(), now, null));
 
 			if (CgpConfig.SIMILAR_DEBUG.get())
-				CgpMod.LOGGER.info("[cgp] re-adopted {} carried by {} after restart/session gap",
+				ModLog.info("[cgp] re-adopted {} carried by {} after restart/session gap",
 					hand.getItem(), golem.getName().getString());
 		}
 
@@ -244,7 +245,7 @@ public final class CarryWatch {
 		}
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
-			CgpMod.LOGGER.info("[cgp] {} gave up on {} - {} (origin {})", golem.getName().getString(),
+			ModLog.info("[cgp] {} gave up on {} - {} (origin {})", golem.getName().getString(),
 				item, leftover.isEmpty() ? "stored" : "still carrying", carry.origin);
 	}
 

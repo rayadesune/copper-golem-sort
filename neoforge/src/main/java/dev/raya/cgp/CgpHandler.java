@@ -71,7 +71,7 @@ public final class CgpHandler {
 
 		if (similar.debug()) {
 			String[] groups = similar.groupNamesOf(hand.getItem());
-			CgpMod.LOGGER.info("[cgp] {} -> {} accepted via category {}",
+			ModLog.info("[cgp] {} -> {} accepted via category {}",
 				hand.getItem(), container.getClass().getSimpleName(), String.join(",", groups));
 		}
 		return true;
@@ -203,8 +203,9 @@ public final class CgpHandler {
 		}
 
 		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			CgpMod.LOGGER.info("[cgp] {} skips {} - no shared category with {}",
-				golem.getName().getString(), key, hand.getItem());
+			// One line per chest per item was up to 88 lines a second and told nobody anything new:
+			// the summary keeps "which item, how many attempts, how many chests" instead.
+			SkipSummary.record(hand.getItem().toString(), key.toString());
 		}
 		return false;
 	}
@@ -267,7 +268,7 @@ public final class CgpHandler {
 		container.setChanged();
 
 		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			CgpMod.LOGGER.info("[cgp] demoted {} blocked stack(s), front left to {} deliverable ({})",
+			ModLog.info("[cgp] demoted {} blocked stack(s), front left to {} deliverable ({})",
 				blocked.size(), deliverable.size(), self);
 		}
 		return true;
@@ -304,7 +305,7 @@ public final class CgpHandler {
 			container.setChanged();
 
 			if (CgpConfig.SIMILAR_DEBUG.get()) {
-				CgpMod.LOGGER.info("[cgp] {} has nowhere to go, promoted {} to the front ({})",
+				ModLog.info("[cgp] {} has nowhere to go, promoted {} to the front ({})",
 					frontItem, candidate.getItem(), self);
 			}
 			return true;
@@ -422,7 +423,7 @@ public final class CgpHandler {
 		GolemMemoryStore.markUnplaceableDirty(golem);
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
-			CgpMod.LOGGER.info("[cgp] {} gave up on {}", golem.getName().getString(), item);
+			ModLog.info("[cgp] {} gave up on {}", golem.getName().getString(), item);
 	}
 
 	/**

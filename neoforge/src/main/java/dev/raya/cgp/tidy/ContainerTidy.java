@@ -8,6 +8,7 @@ import java.util.List;
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpMod;
 import dev.raya.cgp.Containers;
+import dev.raya.cgp.ModLog;
 import dev.raya.cgp.SimilarItems;
 import dev.raya.cgp.memory.ChestKey;
 import net.minecraft.core.BlockPos;
@@ -253,7 +254,7 @@ public final class ContainerTidy {
 
 		int freed = items.size() - next.size();
 		if (CgpConfig.TIDY_DEBUG.get() && (changed > 0 || freed > 0)) {
-			CgpMod.LOGGER.info("tidy {}: {} stacks -> {} stacks ({} slot(s) freed), wrote {} slot(s)",
+			ModLog.info("tidy {}: {} stacks -> {} stacks ({} slot(s) freed), wrote {} slot(s)",
 				pos, items.size(), next.size(), freed, changed);
 		}
 		return changed > 0;
