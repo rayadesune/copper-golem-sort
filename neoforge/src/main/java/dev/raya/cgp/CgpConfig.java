@@ -20,7 +20,6 @@ public final class CgpConfig {
 	public static final ModConfigSpec.IntValue MEMORY_MAX_ENTRIES;
 	public static final ModConfigSpec.IntValue MEMORY_TTL_SECONDS;
 
-	public static final ModConfigSpec.BooleanValue FALLBACK_TO_ANY_CONTAINER;
 	public static final ModConfigSpec.IntValue HOLD_TIMEOUT_TICKS;
 
 	public static final ModConfigSpec.BooleanValue TIDY_ENABLED;
@@ -59,9 +58,6 @@ public final class CgpConfig {
 		b.pop();
 
 		b.push("give-up");
-		FALLBACK_TO_ANY_CONTAINER = b.comment("When no copper chest can take the item back, try any nearby container "
-				+ "second. Only a last resort: the walk back always prefers a copper chest first.")
-			.define("fallback-to-any-container", true);
 		HOLD_TIMEOUT_TICKS = b.comment("Ticks a golem may hold an item no chest accepted before walking it back.")
 			.defineInRange("hold-timeout-ticks", 600, 20, 24000);
 		b.pop();

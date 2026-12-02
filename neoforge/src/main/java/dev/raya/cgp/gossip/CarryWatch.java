@@ -14,15 +14,17 @@ import dev.raya.cgp.CgpMod;
 import dev.raya.cgp.Containers;
 import dev.raya.cgp.ModLog;
 import dev.raya.cgp.memory.ChestKey;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -58,8 +60,10 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * <p>A give-up does two things. It moves that item type to the back of the pickup list of the chest
  * it came from ({@link CgpHandler#noteFailure}), which is the retry schedule; and it hands the trip
  * to {@link ReturnTrip}, which walks the load back to a copper chest - the one it came from first,
- * then the others - and deposits it through vanilla's own delivery. Parking it on the spot stays as
- * the fallback for when no copper chest can take it at all.
+ * then the others - and deposits it through vanilla's own delivery. When no copper chest can take
+ * it at all, the stack is dropped on the ground and the server chat says so, because an item that
+ * quietly vanishes into a chest across the base (or despawns out of sight) is worse than one lying
+ * there in plain view.
  */
 public final class CarryWatch {
 
@@ -246,11 +250,13 @@ public final class CarryWatch {
 	 *
 	 * <p>Then the golem carries the stack back itself. {@link ReturnTrip} walks it to the origin
 	 * chest first and to the other copper chests after that, so a full or unreachable origin does
-	 * not turn into a teleport into some other container. Only when no copper chest can take it does
-	 * the load get parked on the spot ({@link #park}); the fallback order is the origin chest first,
-	 * then the golem's other copper chests by distance, then, with
-	 * {@code fallback-to-any-container}, chests and barrels. Either way nothing is ever dropped on
-	 * the ground: an item that despawns while no chest happens to be loaded is silent data loss.
+	 * not turn into a teleport into some other container.
+	 *
+	 * <p>When no copper chest can take it - none within reach, all full, or all of them refused
+	 * along the way - the stack is dropped where the golem stands ({@link #dropStack}) and the chat
+	 * is told which item went where. Dropping is deliberately the last resort and never silent: an
+	 * item that disappears into a chest nobody was walking to, or despawns five minutes later out of
+	 * sight, leaves the player with nothing to go on.
 	 */
 	private static void giveUp(ServerLevel level, CopperGolem golem, Carry carry, long now) {
 		ItemStack held = golem.getMainHandItem().copy();
@@ -268,7 +274,7 @@ public final class CarryWatch {
 			return;
 		}
 
-		park(level, golem, carry.origin, now);
+		dropStack(level, golem);
 	}
 
 	/**
@@ -278,7 +284,7 @@ public final class CarryWatch {
 	 * horizontally and 8 vertically, so a chest outside that window can never be offered back as a
 	 * target and the walk would be a no-op with a timeout on it. A chest that has no room for this
 	 * stack is dropped for the same reason - walking there could only end in a refusal. An empty
-	 * result parks the load immediately instead.
+	 * result drops the load on the ground instead.
 	 */
 	private static List<BlockPos> copperChestsToWalkBackTo(ServerLevel level, CopperGolem golem,
 		BlockPos origin, ItemStack held) {
@@ -286,11 +292,6 @@ public final class CarryWatch {
 		List<BlockPos> targets = new ArrayList<>();
 
 		for (StowCandidate candidate : stowCandidates(level, golem, origin)) {
-			// Ranks 0 and 1 are copper chests (origin first, then the nearest other one); rank 2 is
-			// the fallback-to-any-container widening and is not worth a walk of its own.
-			if (candidate.rank() > 1)
-				continue;
-
 			BlockPos pos = candidate.pos();
 			if (Math.abs(pos.getY() - from.getY()) > 6)
 				continue;
@@ -318,58 +319,52 @@ public final class CarryWatch {
 	}
 
 	/**
-	 * Puts the load down where the golem stands.
+	 * Drops the load where the golem stands, and says so in chat.
 	 *
-	 * <p>Used when the walk back is impossible or already failed: whatever does not fit stays in the
-	 * golem's hand and the carry window resets, so the attempt retries on the next pass.
+	 * <p>This is the end of the line: the walk back found no copper chest that could take the stack
+	 * - none in reach, all of them full, or every leg refused on arrival. Leaving it in the golem's
+	 * hand instead would freeze that golem for good, because vanilla stops looking for a target once
+	 * nothing accepts, so the stack goes on the ground where someone can pick it up. The chat line
+	 * names the item and the spot; a silent drop is how items go missing without anyone noticing
+	 * until they despawn.
 	 */
-	static void park(ServerLevel level, CopperGolem golem, BlockPos origin, long now) {
+	static void dropStack(ServerLevel level, CopperGolem golem) {
 		ItemStack held = golem.getMainHandItem();
 		if (held.isEmpty())
 			return;
 
-		Item item = held.getItem();
-		ItemStack leftover = held.copy();
+		ItemStack dropped = held.copy();
+		golem.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+		CARRIES.remove(golem);
+		ReturnTrip.forget(golem);
 
-		for (StowCandidate candidate : stowCandidates(level, golem, origin)) {
-			if (leftover.isEmpty())
-				break;
-			leftover = insert(candidate.container(), leftover);
-			candidate.container().setChanged();
-		}
+		ItemEntity entity = new ItemEntity(level, golem.getX(), golem.getY() + 0.25D, golem.getZ(), dropped);
+		entity.setDefaultPickUpDelay();
+		level.addFreshEntity(entity);
 
-		if (leftover.isEmpty()) {
-			golem.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
-			CARRIES.remove(golem);
-			ReturnTrip.forget(golem);
-		} else {
-			// Keep holding it and let the window restart - next pass re-runs the scan, and a chest
-			// that has since been emptied or loaded gets another chance.
-			golem.setItemSlot(EquipmentSlot.MAINHAND, leftover);
-			Carry carry = CARRIES.get(golem);
-			if (carry != null) {
-				carry.since = now;
-				carry.hasValidTarget = false;
-			}
-		}
+		BlockPos at = golem.blockPosition();
+		Component line = Component.literal("[铜傀儡] 所有铜箱都放不下，丢弃了 ")
+			.withStyle(ChatFormatting.YELLOW)
+			.append(dropped.getHoverName().copy().withStyle(ChatFormatting.WHITE))
+			.append(Component.literal(String.format(" ×%d，位置 (%d, %d, %d)",
+				dropped.getCount(), at.getX(), at.getY(), at.getZ())).withStyle(ChatFormatting.YELLOW));
+		level.getServer().getPlayerList().broadcastSystemMessage(line, false);
 
-		if (CgpConfig.SIMILAR_DEBUG.get())
-			ModLog.info("[cgp] {} parked {} - {} (origin {})", golem.getName().getString(),
-				item, leftover.isEmpty() ? "stored" : "still carrying", origin);
+		ModLog.info("[cgp] {} dropped {} x{} at {} - no copper chest could take it",
+			golem.getName().getString(), dropped.getItem(), dropped.getCount(), at);
 	}
 
 	private record StowCandidate(BlockPos pos, Container container, int rank) {
 	}
 
 	/**
-	 * Containers to try when a golem gives up, best first: rank 0 is the copper chest the carry came
-	 * from, rank 1 the golem's other copper chests, rank 2 everything else that qualifies - each
-	 * group ordered by distance.
+	 * Copper chests to try when a golem gives up: the one the carry came from first (rank 0), the
+	 * golem's others after it (rank 1), each group ordered by distance.
 	 *
-	 * <p>Copper chests always qualify; chests, trapped chests and barrels only with
-	 * {@code fallback-to-any-container}. Furnaces, hoppers, dispensers, brewing stands and shulker
-	 * boxes are deliberately excluded - they are machines or carried storage, and quietly inserting
-	 * a stack into one would break whatever the player built.
+	 * <p>Only copper chests: they are the golems' own intake, so a stack can always be handed back
+	 * to one of them. Ordinary chests, barrels and the rest are deliberately not candidates - a
+	 * stack appearing in a chest the golem never walked to reads as a teleport, and inserting into a
+	 * machine (furnace, hopper, brewing stand) behind the player's back is worse.
 	 *
 	 * <p>Scans the 3x3 chunks around the golem and skips any chunk that is not already loaded:
 	 * pulling chunks off disk inside an AI tick would cost far more than the cleanup is worth.
@@ -378,7 +373,6 @@ public final class CarryWatch {
 		BlockPos center = golem.blockPosition();
 		int centerX = center.getX() >> 4;
 		int centerZ = center.getZ() >> 4;
-		boolean anyContainer = CgpConfig.FALLBACK_TO_ANY_CONTAINER.get();
 
 		List<StowCandidate> found = new ArrayList<>();
 		Set<BlockPos> seen = new HashSet<>();
@@ -395,20 +389,14 @@ public final class CarryWatch {
 						continue;
 
 					BlockState state = level.getBlockState(pos);
-					int rank;
-					if (state.is(BlockTags.COPPER_CHESTS))
-						rank = 1;
-					else if (anyContainer
-						&& (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST) || state.is(Blocks.BARREL)))
-						rank = 2;
-					else
+					if (!state.is(BlockTags.COPPER_CHESTS))
 						continue;
 
 					Container container = Containers.fullView(level, pos, state);
 					if (container == null || Containers.isViewed(level, pos, container))
 						continue;
 
-					found.add(new StowCandidate(pos.immutable(), container, pos.equals(origin) ? 0 : rank));
+					found.add(new StowCandidate(pos.immutable(), container, pos.equals(origin) ? 0 : 1));
 				}
 			}
 		}
@@ -416,35 +404,6 @@ public final class CarryWatch {
 		found.sort(Comparator.comparingInt(StowCandidate::rank)
 			.thenComparingDouble(candidate -> candidate.pos().distSqr(center)));
 		return found;
-	}
-
-	/** Fills matching stacks first, then empty slots. Returns what did not fit. */
-	private static ItemStack insert(Container container, ItemStack stack) {
-		ItemStack remaining = stack.copy();
-		int size = container.getContainerSize();
-
-		for (int slot = 0; slot < size && !remaining.isEmpty(); slot++) {
-			ItemStack existing = container.getItem(slot);
-			if (existing.isEmpty() || !ItemStack.isSameItemSameComponents(existing, remaining))
-				continue;
-
-			int space = existing.getMaxStackSize() - existing.getCount();
-			if (space <= 0)
-				continue;
-
-			int moved = Math.min(space, remaining.getCount());
-			existing.setCount(existing.getCount() + moved);
-			remaining.setCount(remaining.getCount() - moved);
-		}
-
-		for (int slot = 0; slot < size && !remaining.isEmpty(); slot++) {
-			if (!container.getItem(slot).isEmpty())
-				continue;
-			container.setItem(slot, remaining.copy());
-			remaining = ItemStack.EMPTY;
-		}
-
-		return remaining;
 	}
 
 	public static void forget(CopperGolem golem) {

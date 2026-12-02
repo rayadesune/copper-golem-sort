@@ -29,9 +29,9 @@ import net.minecraft.world.item.ItemStack;
  * {@code addItemsToContainer}, so a full chest refuses.
  *
  * <p>The trip is a list of copper chests, not one: the origin first, then the others. A chest that
- * is full, gone or unreachable simply hands over to the next leg, because parking the load where the
- * golem happens to stand is a last resort, not the answer to one full chest. {@link #advance} is
- * that hand-over; the trip ends when no leg is left, and the load is parked there.
+ * is full, gone or unreachable simply hands over to the next leg, because giving up on the load
+ * after one full chest is not an answer. {@link #advance} is that hand-over; when no leg is left the
+ * stack is dropped on the ground and announced in chat rather than left in the golem's hand.
  *
  * <p>Per leg there is one deadline ({@link #LEG_TIMEOUT_MILLIS}): standing around that long without
  * arriving (chest removed, path blocked, chunk unloaded) means this leg is not going to happen.
@@ -151,7 +151,7 @@ public final class ReturnTrip {
 	}
 
 	/**
-	 * Hands the load to the next chest on the list, or parks it when the list is exhausted.
+	 * Hands the load to the next chest on the list, or drops it when the list is exhausted.
 	 *
 	 * <p>The next leg starts with a fresh deadline: what failed was this chest, not the trip. The
 	 * cooldown is cleared again because vanilla has just put the behaviour on one after an empty
@@ -178,10 +178,10 @@ public final class ReturnTrip {
 
 		TRIPS.remove(golem);
 		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			ModLog.info("[cgp] {} {} {} and no copper chest is left, parking {}",
+			ModLog.info("[cgp] {} {} {} and no copper chest is left, dropping {}",
 				golem.getName().getString(), why, failed, trip.item);
 		}
-		CarryWatch.park(level, golem, trip.origin, now);
+		CarryWatch.dropStack(level, golem);
 	}
 
 	public static void forget(CopperGolem golem) {
