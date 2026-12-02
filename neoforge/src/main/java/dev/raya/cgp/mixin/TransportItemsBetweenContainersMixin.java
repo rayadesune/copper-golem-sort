@@ -46,10 +46,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *   <li>{@code addItemsToContainer} - the only observable deposit outcome (did the stack actually
  *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" and whether the
  *       pickup list of the chest it came from keeps its back-off.</li>
- *   <li>{@code pickUpItems} - both ends of a pickup: choose which stack to take (the shared pickup
- *       list, instead of vanilla's first non-empty slot) and update that list from the chest while
- *       the golem is standing at it, and remember where the carried stack came from so a give-up
- *       can carry it back.</li>
+ *   <li>{@code pickUpItems} - both ends of a pickup: choose which stack to take (the head of this
+ *       golem's sheet for that chest, instead of vanilla's first non-empty slot) and update that
+ *       sheet from the chest while the golem is standing at it, and remember where the carried
+ *       stack came from so a give-up can carry it back.</li>
  * </ul>
  *
  * The injections only ever turn a "no" into a "yes", drop a candidate vanilla would have walked to,
@@ -208,6 +208,13 @@ public abstract class TransportItemsBetweenContainersMixin {
 
 		ItemStack after = cir.getReturnValue();
 		if (after.getCount() < before) {
+			// Whatever chest took the load gets consolidated, the chest a give-up carried the stack
+			// back to included. Vanilla moves at most 16 items per trip into the frontmost usable
+			// slot, so four trips leave four fragments of the same item in four slots unless
+			// something merges them.
+			if (pos != null)
+				ContainerTidy.schedule(golem.level(), pos);
+
 			if (returning) {
 				// The load is back where it came from. The list keeps the rotation it was given at
 				// give-up time - this was a return, not a delivery, and undoing it would send the
@@ -215,9 +222,6 @@ public abstract class TransportItemsBetweenContainersMixin {
 				ReturnTrip.landed(golem);
 				return;
 			}
-
-			if (pos != null)
-				ContainerTidy.schedule(golem.level(), pos);
 
 			// The stack actually landed somewhere, so the type is welcome after all: the list of the
 			// chest it came from forgets its failures. Only when the hand is empty - a partial
@@ -348,6 +352,11 @@ public abstract class TransportItemsBetweenContainersMixin {
 			return;
 
 		CarryWatch.onNoTargetFound(level, golem);
+
+		// Empty-handed, "no target" means the sheet the rotation is serving names a chest this
+		// golem cannot reach. Let the next sheet have its turn - otherwise the rotation would wait
+		// on a chest that may never become reachable again.
+		CgpHandler.onNoTargetEmptyHanded(golem);
 
 		// A give-up just started the walk back, and vanilla has only this moment put the behaviour
 		// on a seven-second cooldown - which would keep it standing still instead of walking.

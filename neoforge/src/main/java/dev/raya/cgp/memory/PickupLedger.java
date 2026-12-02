@@ -14,18 +14,21 @@ import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * The golem's pickup worklist: <b>one sheet per copper chest</b>, served one sheet at a time, in a
- * fixed rotation.
+ * rotation that keeps turning.
  *
  * <p>Three chests means three sheets. The golem works the first one until it has gone round - every
  * entry either delivered or carried back once - then moves to the second, then the third, then back
- * to the first. A sheet that turns out to be empty counts as finished too: there is nothing to work.
+ * to the first, and starts over. A sheet that turns out to be empty also counts as finished: the
+ * rotation still moves on, and that sheet gets another look when its turn comes round again. There
+ * is no idle state, because something can be put into any chest at any moment and the lap is what
+ * finds it.
  *
- * <p>Switching sheets is the only moment the golem is told to re-read a chest. That matters because
- * a sheet is written at exactly one other moment: when this golem <em>stands at</em> that chest.
- * Contact is the only point where the mod can see a chest's real contents, so a sheet for a chest
- * nobody has touched for a while may name items that are gone or miss items just placed. The first
- * thing a rotation does is therefore send the golem to the chest to look again
- * ({@code needsRefresh}); the sheet is not trusted for picking until that visit happened.
+ * <p>Switching sheets is the one moment a sheet is re-read. That matters because a sheet is written
+ * at exactly one other moment: when this golem <em>stands at</em> that chest. Contact is the only
+ * point where the mod can see a chest's real contents, so a sheet for a chest nobody has touched
+ * for a while may name items that are gone or miss items just placed. The first thing a rotation
+ * does is therefore send the golem to the chest to look again ({@code needsRefresh}); the sheet is
+ * not trusted for picking until that visit happened.
  *
  * <p>Within one sheet the rule is the one a player would write down:
  *
@@ -41,25 +44,22 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * home, so it must not start its life behind the failures.
  *
  * <p>Order is a number, not a list position: an item inserted at the front gets one just below the
- * current minimum, a failure gets one just above the current maximum. Numbers survive a merge with
- * another golem's sheets, positions do not.
+ * current minimum, a failure gets one just above the current maximum. Numbers survive a reload,
+ * positions do not.
  *
- * <p>The sheets belong to one golem and are stored in that golem's custom data. Golems that work
- * the same area end up with the same sheets through {@link #merge}, which is what "shared" means
- * here: a golem in another base keeps its own worklist instead of inheriting one from across the
- * world.
+ * <p>The sheets belong to one golem and are stored in that golem's custom data. They are
+ * deliberately not shared: gossip only swaps the chest memory (which chest is likely to accept
+ * what), and every golem re-reads a chest on arrival anyway, so a copied worklist would only add
+ * entries the copying golem has to unlearn.
  */
 public final class PickupLedger {
 
 	/** How far a golem will serve a sheet from. Matches the transport behaviour's own search. */
 	private static final int SERVE_RADIUS = 32;
 
-	/** A sheet verified empty this recently is not worth walking to again just to re-verify. */
-	private static final long EMPTY_FRESH_MILLIS = 60_000L;
-
 	/** One sheet per chest, in rotation order (discovery order). */
 	private final Map<ChestKey, Sheet> sheets;
-	/** The sheet being worked right now. Null means "no work - wander and look". */
+	/** The sheet being worked right now. Null only before a first copper chest is known. */
 	private ChestKey active;
 	/** Entries of the active sheet that have not had their turn this round. */
 	private int pending;
@@ -88,30 +88,11 @@ public final class PickupLedger {
 		final List<Entry> entries = new ArrayList<>();
 		long seenAt;
 		boolean needsRefresh = true;
-
-		Sheet copy() {
-			Sheet copy = new Sheet();
-			copy.entries.addAll(entries);
-			copy.seenAt = seenAt;
-			copy.needsRefresh = needsRefresh;
-			return copy;
-		}
-
-		@Override
-		public boolean equals(Object other) {
-			return other instanceof Sheet sheet && entries.equals(sheet.entries)
-				&& seenAt == sheet.seenAt && needsRefresh == sheet.needsRefresh;
-		}
-
-		@Override
-		public int hashCode() {
-			return 31 * entries.hashCode() + Long.hashCode(seenAt);
-		}
 	}
 
 	// --- reading ------------------------------------------------------------------------------
 
-	/** The sheet currently being worked, or null when the golem has nothing to do. */
+	/** The sheet currently being worked, or null only before a first copper chest is known. */
 	public ChestKey active() {
 		return active;
 	}
@@ -224,13 +205,15 @@ public final class PickupLedger {
 	 * Brings this chest's sheet in line with what the golem is standing at: types that are gone
 	 * leave, types that are new are inserted at the front in slot order.
 	 *
-	 * <p>Also stamps "this golem has seen this chest now", which is what lets a merge tell a fresh
-	 * sheet from a stale one - including the case where an item was removed.
+	 * <p>Also stamps "this golem has seen this chest now", which is what a look at the sheets can
+	 * report - including the case where an item was removed.
 	 *
 	 * <p>When this chest is the active sheet and still marked {@code needsRefresh}, this contact is
 	 * the visit the rotation asked for: the mark clears and the round starts with the sheet as it
-	 * really is now. Any other contact (walking past another copper chest, dropping a load back)
-	 * only refreshes that sheet's contents - it does not reset the current round.
+	 * really is now. A contact at the active chest with the round already spent also starts the
+	 * next round - that is the single-chest case, where the next sheet in the rotation is this one.
+	 * Any other contact (walking past another copper chest, dropping a load back) only refreshes
+	 * that sheet's contents - it does not reset the current round.
 	 */
 	public boolean observe(Level level, ChestKey chest, List<Item> present, long now, int maxEntries) {
 		boolean changed = false;
@@ -242,8 +225,8 @@ public final class PickupLedger {
 			changed = true;
 		}
 
-		// Idle rotation: whoever the golem touches first becomes the sheet it works. This is how a
-		// golem with nothing to do picks the work back up when a player puts something in a chest.
+		// Only before the first chest is known: whichever chest the golem touches first becomes the
+		// start of the rotation.
 		if (active == null) {
 			active = chest;
 			sheet.needsRefresh = true;
@@ -270,20 +253,27 @@ public final class PickupLedger {
 			changed = true;
 		}
 
-		changed |= dropDeadSheets(level, chest);
-
-		if (chest.equals(active) && sheet.needsRefresh) {
-			sheet.needsRefresh = false;
-			pending = sheet.entries.size();
-			changed = true;
-		}
-
 		while (sheet.entries.size() > maxEntries) {
 			sheet.entries.remove(sheet.entries.size() - 1);
 			changed = true;
 		}
 
-		if (chest.equals(active) && sheet.entries.isEmpty() && finishRound(now))
+		changed |= dropDeadSheets(level, chest);
+
+		if (chest.equals(active) && sheets.get(chest) == sheet) {
+			if (sheet.needsRefresh) {
+				sheet.needsRefresh = false;
+				pending = sheet.entries.size();
+				changed = true;
+			} else if (pending == 0 && !sheet.entries.isEmpty()) {
+				// The round was spent and the rotation came back round to this sheet. Looking at the
+				// chest again is the start of the next round.
+				pending = sheet.entries.size();
+				changed = true;
+			}
+		}
+
+		if (chest.equals(active) && sheet.entries.isEmpty() && finishRound())
 			changed = true;
 
 		return changed;
@@ -337,12 +327,29 @@ public final class PickupLedger {
 	 * One entry of the active sheet was taken. That is one turn spent; when the last turn is gone
 	 * the rotation moves to the next sheet.
 	 */
-	public boolean took(ChestKey chest, long now) {
+	public boolean took(ChestKey chest) {
 		if (!chest.equals(active))
 			return false;
 		if (pending > 0)
 			pending--;
-		return finishRound(now);
+		return finishRound();
+	}
+
+	/**
+	 * The golem found nothing it could walk to at all. That means the active sheet names a chest
+	 * this golem cannot reach - removed, out of the behaviour's search radius, or with no path -
+	 * and standing there would freeze the rotation on it. Move to the next sheet instead, which is
+	 * re-read before anything is taken from it.
+	 */
+	public boolean skipActive() {
+		Sheet sheet = active == null ? null : sheets.get(active);
+		if (sheet == null)
+			return false;
+
+		boolean changed = !sheet.needsRefresh || pending != 0;
+		sheet.needsRefresh = true;
+		pending = 0;
+		return advance() || changed;
 	}
 
 	private boolean has(Sheet sheet, Item item) {
@@ -382,8 +389,12 @@ public final class PickupLedger {
 		}
 
 		if (active != null && !sheets.containsKey(active)) {
-			active = null;
+			// The chest this round was being worked from is gone. Start at the front of what is
+			// left; that sheet is re-read before anything is taken from it.
+			active = sheets.isEmpty() ? null : sheets.keySet().iterator().next();
 			pending = 0;
+			if (active != null)
+				sheets.get(active).needsRefresh = true;
 			changed = true;
 		}
 
@@ -391,28 +402,27 @@ public final class PickupLedger {
 	}
 
 	/** Ends the current round if every entry on the active sheet has had its turn. */
-	private boolean finishRound(long now) {
+	private boolean finishRound() {
 		Sheet sheet = active == null ? null : sheets.get(active);
 		if (sheet == null || sheet.needsRefresh)
 			return false;
 		if (!sheet.entries.isEmpty() && pending > 0)
 			return false;
-		return advance(now);
+		return advance();
 	}
 
 	/**
-	 * Moves to the next sheet in rotation.
+	 * Moves to the next sheet in the rotation, wrapping round to the first.
 	 *
-	 * <p>A sheet that was verified empty within the last minute is skipped rather than walked to
-	 * again: the point of {@code needsRefresh} is to catch a chest that changed since it was last
-	 * seen, and one just looked into has not. Sheets that still hold entries always get their turn,
-	 * including one whose entries all failed - that is the retry cycle the player asked for.
+	 * <p>Nothing is skipped. An empty sheet is still a turn: the golem walks to that chest, looks
+	 * inside, finds it empty (or not - that is exactly what the look is for) and moves on. Skipping
+	 * "recently seen empty" sheets is what used to leave the rotation with nothing to do, and a
+	 * chest being empty a moment ago says nothing about whether a player has filled it since.
 	 *
-	 * <p>When nothing is left to do at all, the rotation idles ({@code active = null}) instead of
-	 * walking the same empty chests forever. A golem with no active sheet treats every copper chest
-	 * as worth visiting, so the next item a player puts down is found without a timer.
+	 * <p>With a single sheet the next sheet is this one. There is nothing to switch to, so the round
+	 * simply ends; the next contact with that chest starts the next round.
 	 */
-	private boolean advance(long now) {
+	private boolean advance() {
 		if (sheets.isEmpty()) {
 			boolean changed = active != null;
 			active = null;
@@ -421,25 +431,16 @@ public final class PickupLedger {
 		}
 
 		List<ChestKey> keys = new ArrayList<>(sheets.keySet());
-		int start = active == null ? -1 : keys.indexOf(active);
+		int index = active == null ? -1 : keys.indexOf(active);
+		ChestKey next = keys.get((index + 1) % keys.size());
 
-		for (int step = 1; step <= keys.size(); step++) {
-			ChestKey candidate = keys.get((start + step) % keys.size());
-			Sheet sheet = sheets.get(candidate);
+		if (next.equals(active))
+			return false;
 
-			if (sheet.entries.isEmpty() && sheet.seenAt > 0L && now - sheet.seenAt < EMPTY_FRESH_MILLIS)
-				continue;
-
-			active = candidate;
-			sheet.needsRefresh = true;
-			pending = 0;
-			return true;
-		}
-
-		boolean changed = active != null;
-		active = null;
+		active = next;
 		pending = 0;
-		return changed;
+		sheets.get(next).needsRefresh = true;
+		return true;
 	}
 
 	// --- discovery ----------------------------------------------------------------------------
@@ -516,72 +517,4 @@ public final class PickupLedger {
 		return changed;
 	}
 
-	// --- sharing ------------------------------------------------------------------------------
-
-	/**
-	 * Two golems that pass each other end up with the same sheets.
-	 *
-	 * <p>Per chest, the sheet looked into more recently wins outright - entries it no longer has
-	 * were really gone, and merging the two sets instead would resurrect an item the fresher golem
-	 * watched a player take out. The union of the winning sheets keeps the left golem's rotation
-	 * pointer, so a merge never restarts a round mid-way.
-	 *
-	 * <p>Returns one of the two inputs untouched when there is nothing to learn, so the common case
-	 * (two golems already in agreement, gossiping every 1.5 s) writes nothing.
-	 */
-	public static PickupLedger merge(PickupLedger left, PickupLedger right, int maxEntries) {
-		Map<ChestKey, Sheet> merged = new LinkedHashMap<>();
-
-		for (ChestKey key : left.sheets.keySet())
-			merged.put(key, left.sheets.get(key));
-		for (ChestKey key : right.sheets.keySet()) {
-			if (!merged.containsKey(key)) {
-				merged.put(key, right.sheets.get(key));
-				continue;
-			}
-			Sheet a = merged.get(key);
-			Sheet b = right.sheets.get(key);
-			if (b.seenAt > a.seenAt)
-				merged.put(key, b);
-		}
-
-		Map<ChestKey, Sheet> copy = new LinkedHashMap<>();
-		merged.forEach((key, sheet) -> copy.put(key, sheet.copy()));
-
-		PickupLedger result = new PickupLedger(copy, left.active, left.pending);
-		if (left.active != null && !copy.containsKey(left.active))
-			result.active = copy.isEmpty() ? null : copy.keySet().iterator().next();
-
-		if (result.active != null) {
-			Sheet leftSheet = left.sheets.get(result.active);
-			result.sheets.get(result.active).needsRefresh = leftSheet != null && leftSheet.needsRefresh;
-		}
-
-		// The cap is per golem, applied to the sheet that just grew.
-		result.sheets.values().forEach(sheet -> {
-			while (sheet.entries.size() > maxEntries)
-				sheet.entries.remove(sheet.entries.size() - 1);
-		});
-
-		if (result.equals(left))
-			return left;
-		if (result.equals(right))
-			return right;
-		return result;
-	}
-
-	@Override
-	public boolean equals(Object other) {
-		if (this == other)
-			return true;
-		if (!(other instanceof PickupLedger ledger))
-			return false;
-		return sheets.equals(ledger.sheets) && java.util.Objects.equals(active, ledger.active)
-			&& pending == ledger.pending;
-	}
-
-	@Override
-	public int hashCode() {
-		return 31 * sheets.hashCode() + java.util.Objects.hashCode(active);
-	}
 }

@@ -107,12 +107,11 @@ public final class CgpCommand {
 			memory.size(), ago(oldest), ago(newest), sheets, entries, entries == 1 ? "y" : "ies"));
 
 		ChestKey active = ledger.active();
-		if (active == null) {
-			reply(context, "No sheet is being worked right now (nothing known is worth a trip).");
-		} else {
+		if (active == null)
+			reply(context, "No copper chest is known yet - the rotation starts at the first one touched.");
+		else
 			reply(context, "Working " + pos(active)
 				+ (ledger.needsRefresh(active) ? " - next stop is to look inside it again." : "."));
-		}
 
 		// The rotation is the whole pickup rule, so seeing the sheets is the only way to tell why a
 		// golem took the stack it took.

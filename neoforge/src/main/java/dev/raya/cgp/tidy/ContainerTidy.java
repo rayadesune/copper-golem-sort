@@ -35,11 +35,12 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * after the write, not before it.
  *
  * <p>Deliberately conservative: only containers a golem actually touched are ever tidied
- * automatically, a container someone is currently viewing is skipped so a live drag cannot be
- * raced, and copper chests are never touched because their slot order is owned by the pickup path
- * (see {@code CgpHandler#putStuckLast}) - sorting them by category would put the very stacks
- * the golem refuses back in front. Containers the golems never visit are only reached through the
- * explicit {@code /cgp tidy} sweep, which is what {@link #tidyArea} is for.
+ * automatically, and a container someone is currently viewing is skipped so a live drag cannot be
+ * raced. A copper chest is merged in place but never sorted or compacted: the pickup path picks by
+ * item type from the chest's own sheet, so slot order no longer matters to the golem, and the
+ * arrangement the player gave that chest should stay where it is. Containers the golems never visit
+ * are only reached through the explicit {@code /cgp tidy} sweep, which is what {@link #tidyArea} is
+ * for.
  *
  * <p>NeoForge has no scheduler, so both the delay and the sweep are driven from the server tick
  * hook in {@link CgpMod}.
@@ -189,8 +190,6 @@ public final class ContainerTidy {
 					BlockPos pos = blockEntity.getBlockPos();
 					if (pos.distSqr(center) > rSquared)
 						continue;
-					if (level.getBlockState(pos).is(BlockTags.COPPER_CHESTS))
-						continue;
 					targets.add(pos);
 				}
 			}
@@ -212,8 +211,7 @@ public final class ContainerTidy {
 			return false;
 
 		BlockState state = level.getBlockState(pos);
-		if (state.is(BlockTags.COPPER_CHESTS))
-			return false;
+		boolean copperChest = state.is(BlockTags.COPPER_CHESTS);
 
 		Container container = Containers.fullView(level, pos, state);
 		if (container == null)
@@ -221,6 +219,12 @@ public final class ContainerTidy {
 
 		if (CgpConfig.TIDY_SKIP_VIEWED.get() && Containers.isViewed(level, pos, container))
 			return false;
+
+		// A copper chest keeps the arrangement its owner gave it. The pickup path no longer cares
+		// about slot order - it picks by item type from the chest's sheet - so merging fragments in
+		// place is the whole job here; compacting or sorting would move stacks the player put down.
+		if (copperChest)
+			return CgpConfig.TIDY_MERGE.get() && mergeInPlace(container);
 
 		int size = container.getContainerSize();
 		ItemStack[] before = new ItemStack[size];
@@ -258,6 +262,62 @@ public final class ContainerTidy {
 				pos, items.size(), next.size(), freed, changed);
 		}
 		return changed > 0;
+	}
+
+	/**
+	 * Fills fragments of the same item into the first slot that already holds it, leaving every
+	 * other slot exactly where it is. This is what a copper chest gets: a golem deposits 16 at a
+	 * time, so the same item can end up in several slots, but the slots themselves belong to the
+	 * player.
+	 *
+	 * <p>Same item <b>and</b> same components, stackable items only - the same safety gate as
+	 * {@link #merged}, so an item whose contents live in a component (shulker box, bundle, written
+	 * book) can never be folded into another stack.
+	 */
+	private static boolean mergeInPlace(Container container) {
+		int size = container.getContainerSize();
+		boolean changed = false;
+
+		for (int slot = 0; slot < size; slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (stack.isEmpty() || stack.getMaxStackSize() <= 1)
+				continue;
+
+			int max = stack.getMaxStackSize();
+			int count = stack.getCount();
+
+			for (int other = slot + 1; other < size && count < max; other++) {
+				ItemStack candidate = container.getItem(other);
+				if (candidate.isEmpty() || !ItemStack.isSameItemSameComponents(stack, candidate))
+					continue;
+
+				int moved = Math.min(max - count, candidate.getCount());
+				if (moved <= 0)
+					continue;
+
+				count += moved;
+				int left = candidate.getCount() - moved;
+				if (left <= 0) {
+					container.setItem(other, ItemStack.EMPTY);
+				} else {
+					ItemStack remainder = candidate.copy();
+					remainder.setCount(left);
+					container.setItem(other, remainder);
+				}
+				changed = true;
+			}
+
+			if (count != stack.getCount()) {
+				ItemStack filled = stack.copy();
+				filled.setCount(count);
+				container.setItem(slot, filled);
+			}
+		}
+
+		if (changed)
+			container.setChanged();
+
+		return changed;
 	}
 
 	/**

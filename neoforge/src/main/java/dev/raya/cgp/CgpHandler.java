@@ -178,16 +178,30 @@ public final class CgpHandler {
 	/**
 	 * True when this chest is the one the golem should walk to next.
 	 *
-	 * <p>The rotation serves one sheet at a time, so when there is an active sheet this chest is
-	 * only interesting when it <em>is</em> that sheet. With no active sheet - nothing discovered
-	 * yet, or every sheet verified empty - every copper chest is fair game, which is how a golem
-	 * finds the stack a player has just put down without a timer.
+	 * <p>The rotation serves one sheet at a time, so this chest is only interesting when it
+	 * <em>is</em> that sheet. Before any copper chest has been discovered there is no active sheet,
+	 * and then every copper chest is fair game - the first one the golem touches becomes the start
+	 * of the rotation.
 	 */
 	private static boolean isNextPickup(CopperGolem golem, ChestKey key) {
 		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
 		if (ledger.active() == null)
 			return true;
 		return ledger.isActive(key);
+	}
+
+	/**
+	 * Vanilla found no chest at all to walk to while this golem was empty-handed. The rotation was
+	 * pointing at a chest the golem cannot reach - removed, outside the behaviour's search radius,
+	 * or with no path - so give the next sheet its turn instead of standing still until something
+	 * else changes.
+	 */
+	public static void onNoTargetEmptyHanded(CopperGolem golem) {
+		if (!CgpConfig.ENABLED.get() || !golem.getMainHandItem().isEmpty())
+			return;
+
+		if (GolemMemoryStore.ledgerOf(golem).skipActive())
+			GolemMemoryStore.markLedgerDirty(golem);
 	}
 
 	/** The item types a chest holds, in slot order, one entry per type. */
@@ -244,7 +258,7 @@ public final class CgpHandler {
 			changed = true;
 
 		// One entry took its turn; when it was the last one the rotation moves to the next sheet.
-		if (ledger.took(key, now))
+		if (ledger.took(key))
 			changed = true;
 
 		if (changed)

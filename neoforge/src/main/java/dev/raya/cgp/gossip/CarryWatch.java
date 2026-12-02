@@ -243,10 +243,10 @@ public final class CarryWatch {
 	/**
 	 * Ends a carry that no chest would take.
 	 *
-	 * <p>First the item goes to the back of the shared pickup list ({@link CgpHandler#noteFailure}):
-	 * it had its turn, so whatever is next on the list gets the next one. There is no separate
-	 * back-off - the rotation <em>is</em> the schedule, and an entry that keeps failing simply comes
-	 * round again once everything ahead of it has been served.
+	 * <p>First the item goes to the back of this golem's sheet for that chest
+	 * ({@link CgpHandler#noteFailure}): it had its turn, so whatever is next on the sheet gets the
+	 * next one. There is no separate back-off - the rotation <em>is</em> the schedule, and an entry
+	 * that keeps failing simply comes round again once everything ahead of it has been served.
 	 *
 	 * <p>Then the golem carries the stack back itself. {@link ReturnTrip} walks it to the origin
 	 * chest first and to the other copper chests after that, so a full or unreachable origin does

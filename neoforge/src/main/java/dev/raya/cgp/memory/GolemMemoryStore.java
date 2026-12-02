@@ -47,12 +47,6 @@ public final class GolemMemoryStore {
 		MEMORY_DIRTY.add(golem);
 	}
 
-	/** Replaces a golem's live pickup list - the same way gossip installs a merged one. */
-	public static void putLedger(CopperGolem golem, PickupLedger ledger) {
-		LEDGERS.put(golem, ledger);
-		LEDGER_DIRTY.add(golem);
-	}
-
 	/** Writes any golem whose state changed since the last flush. Called from one server tick hook. */
 	public static void flushDirty() {
 		if (MEMORY_DIRTY.isEmpty() && LEDGER_DIRTY.isEmpty())

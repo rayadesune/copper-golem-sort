@@ -40,7 +40,8 @@ public final class CgpConfig {
 			.define("enabled", true);
 
 		b.push("gossip");
-		GOSSIP_ENABLED = b.comment("Let nearby golems exchange what they learned about chests.")
+		GOSSIP_ENABLED = b.comment("Let nearby golems exchange what they learned about chests. "
+				+ "Pickup worklists are per golem and are never shared.")
 			.define("enabled", true);
 		GOSSIP_RADIUS = b.comment("How far apart two golems can be and still swap memory, in blocks.")
 			.defineInRange("radius", 12.0D, 0.0D, 64.0D);

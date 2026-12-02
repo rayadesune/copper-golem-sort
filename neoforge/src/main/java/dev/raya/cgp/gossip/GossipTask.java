@@ -6,20 +6,22 @@ import java.util.List;
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.memory.ChestMemory;
 import dev.raya.cgp.memory.GolemMemoryStore;
-import dev.raya.cgp.memory.PickupLedger;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
 
 /**
- * Periodically lets copper golems that wander close to each other exchange what they know: the
- * chest memory, and the pickup worklist.
+ * Periodically lets copper golems that wander close to each other exchange what they know about the
+ * chests around them.
  *
- * <p>The worklist is per golem and travels by proximity, not through a server-wide object. That is
- * deliberate: a golem sorting one base must not inherit the sheets of a golem working another base
- * across the world, and two golems eight blocks apart should not each re-discover the same stacks.
- * Sharing is exactly "close enough to gossip" - the same radius the chest memory already uses.
+ * <p>Only the chest memory travels - "this chest held planks, it had two free slots, I saw it a
+ * minute ago". It is the one piece of knowledge a neighbour can usefully have before walking over:
+ * it skips chests that will not accept the load.
+ *
+ * <p>The pickup worklist deliberately stays with the golem that owns it. Every golem re-reads a
+ * chest when it arrives, so a copied worklist would only add entries the copy has to unlearn, and
+ * the rotation already guarantees that each sheet gets walked and refreshed in turn.
  *
  * <p>The same pass, far less often, also looks for copper chests this golem has no sheet for yet.
  * That is what gives the rotation its turns: three chests in the base mean three sheets, and a
@@ -108,17 +110,6 @@ public final class GossipTask {
 				if (!merged.asMap().equals(memoryA.asMap()) || !merged.asMap().equals(memoryB.asMap())) {
 					GolemMemoryStore.putMemory(a, merged);
 					GolemMemoryStore.putMemory(b, merged);
-				}
-
-				PickupLedger ledgerA = GolemMemoryStore.ledgerOf(a);
-				PickupLedger ledgerB = GolemMemoryStore.ledgerOf(b);
-				PickupLedger mergedLedger = PickupLedger.merge(ledgerA, ledgerB, maxEntries);
-
-				// merge() answers with one of its inputs when there is nothing to learn, so identity
-				// is the cheap test that keeps two agreeing golems from writing every pass.
-				if (mergedLedger != ledgerA || mergedLedger != ledgerB) {
-					GolemMemoryStore.putLedger(a, mergedLedger);
-					GolemMemoryStore.putLedger(b, mergedLedger);
 				}
 			}
 		}
