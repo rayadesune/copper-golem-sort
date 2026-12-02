@@ -1,7 +1,7 @@
 package dev.raya.cgp.command;
 
 import java.util.Comparator;
-import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -13,9 +13,7 @@ import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.memory.ChestMemory;
 import dev.raya.cgp.memory.GolemMemoryStore;
 import dev.raya.cgp.memory.MemoryEntry;
-import dev.raya.cgp.memory.PickupQueue;
-import dev.raya.cgp.memory.PickupQueues;
-import dev.raya.cgp.memory.QueueEntry;
+import dev.raya.cgp.memory.PickupLedger;
 import dev.raya.cgp.tidy.ContainerTidy;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -91,10 +89,10 @@ public final class CgpCommand {
 
 		CopperGolem golem = nearest.get();
 		ChestMemory memory = GolemMemoryStore.memoryOf(golem);
-		PickupQueues queues = GolemMemoryStore.queuesOf(golem);
+		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
 
-		if (memory.size() == 0 && queues.size() == 0) {
-			reply(context, "That golem has no chest memory yet.");
+		if (memory.size() == 0 && ledger.size() == 0) {
+			reply(context, "That golem has no chest memory and no pickup list yet.");
 			return 1;
 		}
 
@@ -103,33 +101,40 @@ public final class CgpCommand {
 		long newest = memory.asMap().values().stream()
 			.mapToLong(MemoryEntry::lastSeenEpochMillis).max().orElse(0L);
 
-		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - %d pickup list(s)",
-			memory.size(), ago(oldest), ago(newest), queues.size()));
+		int size = ledger.size();
+		int chests = ledger.chestCount();
+		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - pickup list: %d entr%s in %d copper chest(s)",
+			memory.size(), ago(oldest), ago(newest), size, size == 1 ? "y" : "ies", chests));
 
-		// The lists are the whole pickup rule, so seeing one is the only way to tell why a golem
-		// took the stack it took. "resting" is the back-off of a stack that came back unplaced.
+		PickupLedger.Entry next = ledger.next(golem.level(), golem.blockPosition());
+		if (next == null)
+			reply(context, "Nothing on this golem's list is within reach.");
+		else
+			reply(context, "Next: " + shortName(next.item()) + " at " + pos(next.chest()));
+
+		// The list is the whole pickup rule, so seeing it is the only way to tell why a golem took
+		// the stack it took. Printed head-first, which is the order the golem serves it in.
 		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			long now = System.currentTimeMillis();
-			for (Map.Entry<ChestKey, PickupQueue> entry : queues.asMap().entrySet()) {
-				PickupQueue queue = entry.getValue();
-				if (queue.isEmpty())
-					continue;
+			List<PickupLedger.Entry> entries = ledger.entries();
+			int shown = Math.min(10, entries.size());
 
-				StringBuilder line = new StringBuilder("(")
-					.append(entry.getKey().x()).append(',').append(entry.getKey().y())
-					.append(',').append(entry.getKey().z()).append("): ");
-
-				for (QueueEntry item : queue.entries()) {
-					if (!line.toString().endsWith(": "))
-						line.append(" -> ");
-					line.append(shortName(item.item()));
-					if (!item.isReady(now))
-						line.append(" (resting)");
-				}
+			for (int index = 0; index < shown; index++) {
+				PickupLedger.Entry entry = entries.get(index);
+				StringBuilder line = new StringBuilder().append(index + 1).append(". ")
+					.append(shortName(entry.item())).append(" @ ").append(pos(entry.chest()));
+				if (entry.failures() > 0)
+					line.append(" (").append(entry.failures()).append(" failed)");
 				reply(context, line.toString());
 			}
+
+			if (entries.size() > shown)
+				reply(context, "... " + (entries.size() - shown) + " more");
 		}
 		return 1;
+	}
+
+	private static String pos(ChestKey key) {
+		return "(" + key.x() + "," + key.y() + "," + key.z() + ")";
 	}
 
 	private static String shortName(Item item) {

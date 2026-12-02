@@ -20,7 +20,6 @@ public final class CgpConfig {
 	public static final ModConfigSpec.IntValue MEMORY_MAX_ENTRIES;
 	public static final ModConfigSpec.IntValue MEMORY_TTL_SECONDS;
 
-	public static final ModConfigSpec.IntValue RETRY_SECONDS;
 	public static final ModConfigSpec.BooleanValue FALLBACK_TO_ANY_CONTAINER;
 	public static final ModConfigSpec.IntValue HOLD_TIMEOUT_TICKS;
 
@@ -60,10 +59,6 @@ public final class CgpConfig {
 		b.pop();
 
 		b.push("give-up");
-		RETRY_SECONDS = b.comment("How long a stack rests at the back of a copper chest's pickup list after a trip "
-				+ "that could not place it. Doubles with each further failure, capped at 300 s; the first failure "
-				+ "uses exactly this value, so a chest placed next to a golem is still noticed quickly.")
-			.defineInRange("retry-seconds", 20, 1, 600);
 		FALLBACK_TO_ANY_CONTAINER = b.comment("When no copper chest can take the item back, try any nearby container "
 				+ "second. Only a last resort: the walk back always prefers a copper chest first.")
 			.define("fallback-to-any-container", true);

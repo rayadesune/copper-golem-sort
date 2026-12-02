@@ -45,9 +45,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *   <li>{@code addItemsToContainer} - the only observable deposit outcome (did the stack actually
  *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" and whether the
  *       pickup list of the chest it came from keeps its back-off.</li>
- *   <li>{@code pickUpItems} - both ends of a pickup: choose which stack to take (that copper chest's
- *       pickup list, instead of vanilla's first non-empty slot), and remember where the carried
- *       stack came from so a give-up can carry it back.</li>
+ *   <li>{@code pickUpItems} - both ends of a pickup: choose which stack to take (the shared pickup
+ *       list, instead of vanilla's first non-empty slot) and update that list from the chest while
+ *       the golem is standing at it, and remember where the carried stack came from so a give-up
+ *       can carry it back.</li>
  * </ul>
  *
  * The injections only ever turn a "no" into a "yes", drop a candidate vanilla would have walked to,
@@ -241,10 +242,9 @@ public abstract class TransportItemsBetweenContainersMixin {
 	 * {@code pickupItemFromContainer} always walks to the first non-empty slot, so the choice is
 	 * replaced here instead of being coaxed out of the chest by reordering its contents.
 	 *
-	 * <p>The chest's pickup list answers ({@code CgpHandler.slotToPickUp}): the first entry that is
-	 * still in the chest and out of its rest period is taken, which is either the stack that has
-	 * been waiting longest for a turn or - when everything left in the chest is resting after a trip
-	 * that went nowhere - nothing at all, in which case the chest is left alone.
+	 * <p>{@code CgpHandler.pickUp} answers with the stack the shared pickup list is serving - the
+	 * first entry for this chest that no other golem is fetching - and is also the only moment the
+	 * list is updated from a chest, because it is the only moment a golem is standing at one.
 	 *
 	 * <p>The mob is handed over through {@link #PICKING} because a {@code @Redirect} handler only
 	 * receives the redirected method's own arguments - unlike {@code @Inject}, it cannot capture
@@ -274,12 +274,8 @@ public abstract class TransportItemsBetweenContainersMixin {
 		if (pos == null)
 			return pickupFirstNonEmpty(container);
 
-		int slot = CgpHandler.slotToPickUp(golem, container, ChestKey.of(golem.level(), pos),
+		return CgpHandler.pickUp(golem, container, ChestKey.of(golem.level(), pos),
 			System.currentTimeMillis());
-		if (slot < 0)
-			return ItemStack.EMPTY;
-
-		return container.removeItem(slot, Math.min(16, container.getItem(slot).getCount()));
 	}
 
 	/** Vanilla's own rule, kept for the cases this fork has no opinion about (other mobs, mods

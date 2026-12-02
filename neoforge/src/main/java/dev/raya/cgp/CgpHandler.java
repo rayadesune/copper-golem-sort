@@ -9,7 +9,7 @@ import dev.raya.cgp.gossip.CarryWatch;
 import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.memory.ChestMemory;
 import dev.raya.cgp.memory.GolemMemoryStore;
-import dev.raya.cgp.memory.PickupQueue;
+import dev.raya.cgp.memory.PickupLedger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
@@ -23,8 +23,9 @@ import net.minecraft.world.item.Items;
  *
  * <p>Two questions live here. Deposits: which container accepts what the golem carries
  * ({@link #acceptsDeposit}, {@link #worthVisiting}). Pickups: which stack to take out of a copper
- * chest, answered by that chest's {@link PickupQueue} - one ordered list, first ready entry wins,
- * a stack that comes back unplaced moves to the back ({@link #slotToPickUp}, {@link #noteFailure}).
+ * chest, answered by this golem's {@link PickupLedger} - one ordered list of (item, chest) pairs,
+ * first entry within reach wins, a stack that comes back unplaced moves to the end
+ * ({@link #pickUp}, {@link #noteFailure}).
  */
 public final class CgpHandler {
 
@@ -111,11 +112,17 @@ public final class CgpHandler {
 	}
 
 	/**
-	 * Called for every candidate chest while the golem searches for a place to drop its load.
-	 * Records what is inside and answers "is this chest worth walking to at all".
+	 * Called for every candidate chest while the golem searches for a place to drop its load - or,
+	 * empty-handed, for something to fetch.
 	 *
-	 * <p>Returning false skips the chest entirely, which is the whole point of the memory: a golem
-	 * that already knows a chest holds only planks should not walk 30 blocks to be turned away.
+	 * <p>For a deposit this records what is inside and answers "is this chest worth walking to at
+	 * all": a golem that already knows a chest holds only planks should not walk 30 blocks to be
+	 * turned away.
+	 *
+	 * <p>For a pickup the answer comes from the shared ledger alone, never from the chest: the walk
+	 * only happens when this is the chest holding the entry that is currently first for this golem.
+	 * Reading the container here would be an observation without contact, and contact is where the
+	 * list is updated.
 	 */
 	public static boolean worthVisiting(CopperGolem golem, Container container, ChestKey key,
 		boolean copperChest, long now) {
@@ -136,12 +143,9 @@ public final class CgpHandler {
 
 		ItemStack hand = golem.getMainHandItem();
 		if (hand.isEmpty()) {
-			// Looking for something to pick up. The chest's own list answers whether there is
-			// anything to take: every stack in it may be resting after a trip that went nowhere, in
-			// which case walking over would only re-carry the same stack around again.
-			if (copperChest && !hasPickableNow(golem, container, key, now))
-				return false;
-			return true;
+			if (!copperChest)
+				return true;
+			return isNextPickup(golem, key);
 		}
 
 		// Everything vanilla itself would accept stays untouched.
@@ -171,6 +175,20 @@ public final class CgpHandler {
 		return false;
 	}
 
+	/**
+	 * True when this chest holds the entry the list is currently serving to this golem.
+	 *
+	 * <p>When the list has nothing within reach, every copper chest is fair game - that is how a
+	 * golem discovers items nobody has looked at yet, and it is also what lets a golem whose list
+	 * names only broken chests recover. The list itself only ever learns from contact, so this test
+	 * never reads the container.
+	 */
+	private static boolean isNextPickup(CopperGolem golem, ChestKey key) {
+		PickupLedger.Entry next = GolemMemoryStore.ledgerOf(golem)
+			.next(golem.level(), golem.blockPosition());
+		return next == null || next.chest().equals(key);
+	}
+
 	/** The item types a chest holds, in slot order, one entry per type. */
 	public static List<Item> presentItems(Container container) {
 		List<Item> present = new ArrayList<>();
@@ -182,71 +200,86 @@ public final class CgpHandler {
 		return present;
 	}
 
-	/** True when the chest's list has something that can be taken right now. */
-	public static boolean hasPickableNow(CopperGolem golem, Container container, ChestKey key, long now) {
-		return slotToPickUp(golem, container, key, now) >= 0;
-	}
-
 	/**
-	 * Which slot a pickup should take from, or -1 when the chest has nothing to offer right now.
+	 * Takes the next stack out of a copper chest, or returns an empty stack when there is nothing
+	 * for this golem to take.
 	 *
-	 * <p>The chest's {@link PickupQueue} decides, and only it: the first entry that is still in the
-	 * chest and out of its rest period is the one that gets taken. Vanilla would take the first
-	 * non-empty slot, which is why this fork used to rewrite the chest instead - choosing the slot
-	 * keeps the chest exactly as its owner left it, and there is no second place that has to agree
-	 * about what comes first.
-	 *
-	 * <p>-1 is not an error: it means every stack in the chest is resting after a trip that ended
-	 * nowhere, so the chest is left alone until the next one comes due.
+	 * <p>This is the one place the list is written from a chest, because it is the one place a golem
+	 * is actually standing at one. The chest is brought into line first (gone types leave, new types
+	 * are inserted at the front), then the first entry for this chest is taken. Vanilla would take
+	 * the first non-empty slot; choosing the slot instead is what lets the chest stay exactly as its
+	 * owner left it.
 	 */
-	public static int slotToPickUp(CopperGolem golem, Container container, ChestKey self, long now) {
-		if (!CgpConfig.ENABLED.get() || container.isEmpty())
-			return -1;
+	public static ItemStack pickUp(CopperGolem golem, Container container, ChestKey key, long now) {
+		if (!CgpConfig.ENABLED.get())
+			return ItemStack.EMPTY;
 
 		List<Item> present = presentItems(container);
-		PickupQueue queue = queueOf(golem, self);
-		if (queue.sync(present, now))
-			GolemMemoryStore.markQueuesDirty(golem);
+		if (present.isEmpty())
+			return ItemStack.EMPTY;
 
-		Item next = queue.next(present, now);
+		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
+		if (ledger.observe(golem.level(), key, present, now, CgpConfig.MEMORY_MAX_ENTRIES.get()))
+			GolemMemoryStore.markLedgerDirty(golem);
+
+		Item next = choose(ledger, key, present);
 		if (next == null)
-			return -1;
+			return ItemStack.EMPTY;
 
+		int slot = slotOf(container, next);
+		if (slot < 0)
+			return ItemStack.EMPTY;
+
+		ItemStack taken = container.removeItem(slot, Math.min(16, container.getItem(slot).getCount()));
+
+		// Contact again: if that was the last of the type, the entry has nothing left to name.
+		if (container.getItem(slot).isEmpty() && ledger.remove(key, next))
+			GolemMemoryStore.markLedgerDirty(golem);
+
+		return taken;
+	}
+
+	private static Item choose(PickupLedger ledger, ChestKey key, List<Item> present) {
+		for (PickupLedger.Entry entry : ledger.entries()) {
+			if (entry.chest().equals(key) && present.contains(entry.item()))
+				return entry.item();
+		}
+		return null;
+	}
+
+	private static int slotOf(Container container, Item item) {
 		for (int slot = 0; slot < container.getContainerSize(); slot++) {
 			ItemStack stack = container.getItem(slot);
-			if (!stack.isEmpty() && stack.getItem() == next)
+			if (!stack.isEmpty() && stack.getItem() == item)
 				return slot;
 		}
 		return -1;
 	}
 
 	/**
-	 * A carry came back unplaced: that type moves to the back of its chest's list and rests there.
-	 * This is the only thing that ever demotes a stack - evidence, never a guess.
+	 * A carry came back unplaced: that type moves to the end of the list. This is the only thing
+	 * that ever reorders it - evidence, never a guess. When the rest of the list has been served,
+	 * this entry is at the front again and gets its next try.
 	 */
 	public static void noteFailure(CopperGolem golem, ChestKey key, Item item, long now) {
 		if (!CgpConfig.ENABLED.get() || key == null || item == null || item == Items.AIR)
 			return;
 
-		queueOf(golem, key).failed(item, now, CgpConfig.RETRY_SECONDS.get());
-		GolemMemoryStore.markQueuesDirty(golem);
+		GolemMemoryStore.ledgerOf(golem).failed(key, item);
+		GolemMemoryStore.markLedgerDirty(golem);
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
 			ModLog.info("[cgp] {} gave up on {}, back of the list at {}", golem.getName().getString(),
 				item, blockPos(key));
 	}
 
-	/** A delivery landed, so the type is welcome somewhere: its back-off is forgotten. */
+	/** A delivery landed, so the type is welcome somewhere: its failure count is forgotten. */
 	public static void noteDelivered(CopperGolem golem, ChestKey key, Item item) {
 		if (!CgpConfig.ENABLED.get() || key == null || item == null || item == Items.AIR)
 			return;
 
-		queueOf(golem, key).delivered(item);
-		GolemMemoryStore.markQueuesDirty(golem);
-	}
-
-	public static PickupQueue queueOf(CopperGolem golem, ChestKey key) {
-		return GolemMemoryStore.queuesOf(golem).get(key);
+		if (GolemMemoryStore.ledgerOf(golem).delivered(key, item))
+			GolemMemoryStore.markLedgerDirty(golem);
 	}
 
 	private static BlockPos blockPos(ChestKey key) {
