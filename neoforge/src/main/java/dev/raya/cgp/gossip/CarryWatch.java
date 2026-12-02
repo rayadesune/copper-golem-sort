@@ -53,6 +53,11 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * <p>Two deadlines, both measured from the moment the hand picked the item up (or was re-adopted).
  * The soft one fires only while no chest has accepted it - the ordinary successful trip also takes
  * a while. A carry that did get accepted is left to vanilla, which knows when it will arrive.
+ *
+ * <p>A give-up does not put the stack down where the golem stands: it hands the trip to
+ * {@link ReturnTrip}, which walks it back to the copper chest it came from and deposits it there
+ * through vanilla's own delivery. Parking it on the spot stays as the fallback for when no copper
+ * chest is reachable at all.
  */
 public final class CarryWatch {
 
@@ -125,6 +130,14 @@ public final class CarryWatch {
 		if (!CgpConfig.ENABLED.get() || !golem.isAlive())
 			return;
 
+		// Already walking the load back: an empty search is the expected state on the way (the
+		// filter offers that one chest and nothing else), so it must not start the trip over. The
+		// chest being gone is the one exception - then there is nothing left to walk to.
+		if (ReturnTrip.isReturning(golem)) {
+			ReturnTrip.targetLost(level, golem, System.currentTimeMillis());
+			return;
+		}
+
 		Carry carry = CARRIES.get(golem);
 		if (carry == null || carry.hasValidTarget)
 			return;
@@ -180,6 +193,7 @@ public final class CarryWatch {
 			ItemStack hand = golem.getMainHandItem();
 			if (hand.isEmpty()) {
 				CARRIES.remove(golem);
+				ReturnTrip.forget(golem);
 				continue;
 			}
 
@@ -187,6 +201,14 @@ public final class CarryWatch {
 			// case where vanilla dropped it and something new was picked up.
 			if (hand.getItem() != carry.item) {
 				CARRIES.remove(golem);
+				ReturnTrip.forget(golem);
+				continue;
+			}
+
+			// The walk back owns this carry until it arrives or times out; the deadlines below
+			// would otherwise start a second give-up for the same trip.
+			if (ReturnTrip.isReturning(golem)) {
+				ReturnTrip.tick(level, golem, now);
 				continue;
 			}
 
@@ -199,22 +221,19 @@ public final class CarryWatch {
 	}
 
 	/**
-	 * Disposes of a carry that no chest would take.
+	 * Ends a carry that no chest would take.
 	 *
-	 * <p>Order is Paper's, and it is the whole point: the copper chest the stack was picked from
-	 * first, then the golem's other copper chests by distance, then - only with
-	 * {@code fallback-to-any-container} - nearby chests and barrels. Handing the item back where it
-	 * came from is what keeps the unplaceable stuff visibly parked in the input chest (where the
-	 * pickup path then demotes it to the back slots) instead of being scattered into the sorted
-	 * storage chests, which would also teach the memory that those chests accept it.
+	 * <p>The item goes back to the copper chest it came from, and the golem carries it there itself:
+	 * the trip is handed to {@link ReturnTrip}, which narrows the target choice down to that one
+	 * chest so the ordinary transport behaviour walks over and deposits it. A stack that appears in
+	 * a chest the golem never walked to is a teleport to whoever is watching, and on a base with
+	 * several copper chests it is also hard to tell which chest swallowed the load.
 	 *
-	 * <p>{@code giveUpFallbackToAnyContainer} widens which blocks qualify, not the order - exactly
-	 * as in the original.
-	 *
-	 * <p>Whatever still does not fit stays in the golem's hand and the carry window resets, so the
-	 * attempt retries on the next pass. Nothing is ever dropped on the ground automatically: an
-	 * item that despawns while no chest happens to be loaded is silent data loss, and the retry
-	 * costs one chunk scan every thirty seconds, which is nothing.
+	 * <p>Only when there is no copper chest in range does the load get parked on the spot
+	 * ({@link #park}); the fallback order is Paper's - the origin chest first, then the golem's other
+	 * copper chests by distance, then, with {@code fallback-to-any-container}, chests and barrels.
+	 * Either way nothing is ever dropped on the ground: an item that despawns while no chest happens
+	 * to be loaded is silent data loss.
 	 */
 	private static void giveUp(ServerLevel level, CopperGolem golem, Carry carry, long now) {
 		ItemStack held = golem.getMainHandItem().copy();
@@ -224,9 +243,59 @@ public final class CarryWatch {
 		Item item = held.getItem();
 		CgpHandler.markUnplaceable(golem, item);
 
-		ItemStack leftover = held;
+		BlockPos back = copperChestToWalkBackTo(level, golem, carry.origin);
+		if (back != null) {
+			ReturnTrip.begin(golem, back, carry.origin, item, now);
+			return;
+		}
 
-		for (StowCandidate candidate : stowCandidates(level, golem, carry.origin)) {
+		park(level, golem, carry.origin, now);
+	}
+
+	/**
+	 * The copper chest a give-up should walk to, or null when none is close enough to be worth it.
+	 *
+	 * <p>Bounded on purpose: the transport behaviour only scans 32 blocks horizontally and 8
+	 * vertically, so a chest outside that window can never be offered back as a target and the walk
+	 * would be a no-op with a timeout on it. Returning null parks the load immediately instead,
+	 * which is what this did before there was a walk back at all.
+	 */
+	private static BlockPos copperChestToWalkBackTo(ServerLevel level, CopperGolem golem,
+		BlockPos origin) {
+		BlockPos from = golem.blockPosition();
+
+		for (StowCandidate candidate : stowCandidates(level, golem, origin)) {
+			// Ranks 0 and 1 are copper chests (origin first, then the nearest other one); rank 2 is
+			// the fallback-to-any-container widening and is not worth a walk of its own.
+			if (candidate.rank() > 1)
+				continue;
+
+			BlockPos pos = candidate.pos();
+			if (Math.abs(pos.getY() - from.getY()) > 6)
+				continue;
+			if (pos.distSqr(from) > 24 * 24)
+				continue;
+
+			return pos;
+		}
+		return null;
+	}
+
+	/**
+	 * Puts the load down where the golem stands.
+	 *
+	 * <p>Used when the walk back is impossible or already failed: whatever does not fit stays in the
+	 * golem's hand and the carry window resets, so the attempt retries on the next pass.
+	 */
+	static void park(ServerLevel level, CopperGolem golem, BlockPos origin, long now) {
+		ItemStack held = golem.getMainHandItem();
+		if (held.isEmpty())
+			return;
+
+		Item item = held.getItem();
+		ItemStack leftover = held.copy();
+
+		for (StowCandidate candidate : stowCandidates(level, golem, origin)) {
 			if (leftover.isEmpty())
 				break;
 			leftover = insert(candidate.container(), leftover);
@@ -236,17 +305,21 @@ public final class CarryWatch {
 		if (leftover.isEmpty()) {
 			golem.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
 			CARRIES.remove(golem);
+			ReturnTrip.forget(golem);
 		} else {
 			// Keep holding it and let the window restart - next pass re-runs the scan, and a chest
 			// that has since been emptied or loaded gets another chance.
 			golem.setItemSlot(EquipmentSlot.MAINHAND, leftover);
-			carry.since = now;
-			carry.hasValidTarget = false;
+			Carry carry = CARRIES.get(golem);
+			if (carry != null) {
+				carry.since = now;
+				carry.hasValidTarget = false;
+			}
 		}
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
-			ModLog.info("[cgp] {} gave up on {} - {} (origin {})", golem.getName().getString(),
-				item, leftover.isEmpty() ? "stored" : "still carrying", carry.origin);
+			ModLog.info("[cgp] {} parked {} - {} (origin {})", golem.getName().getString(),
+				item, leftover.isEmpty() ? "stored" : "still carrying", origin);
 	}
 
 	private record StowCandidate(BlockPos pos, Container container, int rank) {

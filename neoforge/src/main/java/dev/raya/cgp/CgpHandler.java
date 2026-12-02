@@ -146,8 +146,11 @@ public final class CgpHandler {
 		UnplaceableRegistry unplaceable = GolemMemoryStore.unplaceableOf(golem);
 
 		// The deposit hook is only handed a Container, and a double chest's container is a
-		// CompoundContainer with no position - so the position observed here is kept for it.
+		// CompoundContainer with no position - so the position observed here is kept for it. The
+		// container instance itself is the exact one the deposit will receive, which makes it the
+		// reliable answer (the per-golem hint is the fallback).
 		CgpTargets.remember(golem, blockPos(key));
+		CgpTargets.rememberContainer(container, blockPos(key));
 
 		// Nothing is reordered here, and nothing is reordered anywhere else: the pickup picks the
 		// slot it wants (slotToPickUp), so the chest keeps the order its owner left it in.
