@@ -23,6 +23,7 @@ import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -35,12 +36,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *       Paper fires {@code ItemTransportingEntitySortEvent} from here.</li>
  *   <li>{@code isTargetValidToPick} - "which chest should I walk to". Paper fires
  *       {@code ItemTransportingEntityValidateTargetEvent} from here, which is also where the plugin
- *       records what each chest holds and reorders a copper chest.</li>
+ *       records what each chest holds.</li>
  *   <li>{@code addItemsToContainer} - the only observable deposit outcome (did the stack actually
  *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" versus "mark the
  *       item as having nowhere to go".</li>
- *   <li>{@code pickUpItems} - both ends of a pickup: refuse a stack the golem already gave up on,
- *       and remember where the carried stack came from so a give-up can put it back.</li>
+ *   <li>{@code pickUpItems} - both ends of a pickup: choose which slot to take (vanilla would take
+ *       the first non-empty one), and remember where the carried stack came from so a give-up can
+ *       put it back.</li>
  * </ul>
  *
  * The injections only ever turn a "no" into a "yes", drop a candidate vanilla would have walked to,
@@ -48,6 +50,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(TransportItemsBetweenContainers.class)
 public abstract class TransportItemsBetweenContainersMixin {
+
+	/** Handed from the pickup's HEAD inject to the static redirect: a redirect handler cannot
+	 * receive the mob itself. Server thread only, cleared when the pickup returns. */
+	private static final ThreadLocal<CopperGolem> PICKING = new ThreadLocal<>();
 
 	@Inject(method = "matchesLeavingItemsRequirement", at = @At("RETURN"), cancellable = true)
 	private static void cgp$acceptSameCategory(PathfinderMob body, Container container,
@@ -124,42 +130,61 @@ public abstract class TransportItemsBetweenContainersMixin {
 	}
 
 	/**
-	 * The single pickup rule, applied at the only moment it can still change the outcome: vanilla
-	 * takes whatever sits in the first non-empty slot, so the chest is ordered here - deliverable
-	 * stacks in front, stuck stacks behind - and a chest that holds nothing but stuck stacks is
-	 * refused outright.
+	 * The pickup rule, applied where it actually decides something: vanilla's
+	 * {@code pickupItemFromContainer} always walks to the first non-empty slot, so the choice is
+	 * replaced here instead of being coaxed out of the chest by reordering its contents.
 	 *
-	 * <p>Ordering the chest is what orders the pickups: a batch drains in one pass, the stacks
-	 * that have nowhere to go simply stay behind instead of being carried around and timed out.
+	 * <p>Choosing the slot has a real advantage over reordering: the chest is not written to at
+	 * all, so its owner keeps the order they left it in, a player with the chest open sees no
+	 * flicker, and there is no second place that has to agree about what "stuck" means.
+	 * {@code CgpHandler.slotToPickUp} answers with a deliverable stack when there is one, the
+	 * first untried stack when there is not, and -1 when every stack has already failed, in which
+	 * case nothing is taken and the chest is left alone until a mark expires.
 	 *
-	 * <p>The reorder may act on a good guess (no remembered chest takes the item); the refusal
-	 * does not - it needs a deposit that actually failed, because skipping on a guess can stall a
-	 * whole category once its destination chest is emptied. See {@code CgpHandler#onlyHoldsStuck}.
+	 * <p>The mob is handed over through {@link #PICKING} because a {@code @Redirect} handler only
+	 * receives the redirected method's own arguments - unlike {@code @Inject}, it cannot capture
+	 * the enclosing method's. Both happen on the server thread, and the value is cleared as soon
+	 * as the pickup returns.
 	 */
-	@Inject(method = "pickUpItems", at = @At("HEAD"), cancellable = true)
-	private void cgp$skipBlockedPickup(PathfinderMob body, Container container, CallbackInfo ci) {
-		if (!CgpConfig.ENABLED.get())
-			return;
+	@Inject(method = "pickUpItems", at = @At("HEAD"))
+	private void cgp$rememberPicker(PathfinderMob body, Container container, CallbackInfo ci) {
+		if (CgpConfig.ENABLED.get() && body instanceof CopperGolem golem)
+			PICKING.set(golem);
+		else
+			PICKING.remove();
+	}
 
-		if (!(body instanceof CopperGolem golem))
-			return;
-
-		if (!golem.getMainHandItem().isEmpty())
-			return;
+	@Redirect(method = "pickUpItems",
+		at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/entity/ai/behavior/TransportItemsBetweenContainers;pickupItemFromContainer(Lnet/minecraft/world/Container;)Lnet/minecraft/world/item/ItemStack;"))
+	private static ItemStack cgp$pickFromChosenSlot(Container container) {
+		CopperGolem golem = PICKING.get();
+		if (golem == null)
+			return pickupFirstNonEmpty(container);
 
 		BlockPos pos = container instanceof ChestBlockEntity chest
 			? chest.getBlockPos()
 			: CgpTargets.lastOf(golem);
 		if (pos == null)
-			return;
+			return pickupFirstNonEmpty(container);
 
-		ChestKey key = ChestKey.of(golem.level(), pos);
-		long now = System.currentTimeMillis();
+		int slot = CgpHandler.slotToPickUp(golem, container, ChestKey.of(golem.level(), pos),
+			System.currentTimeMillis());
+		if (slot < 0)
+			return ItemStack.EMPTY;
 
-		CgpHandler.putStuckLast(golem, container, key, now);
+		return container.removeItem(slot, Math.min(16, container.getItem(slot).getCount()));
+	}
 
-		if (CgpConfig.SKIP_STUCK_CHESTS.get() && CgpHandler.onlyHoldsStuck(golem, container))
-			ci.cancel();
+	/** Vanilla's own rule, kept for the cases this fork has no opinion about (other mobs, mods
+	 * that reuse the behaviour, a delivery that arrived without a recorded position). */
+	private static ItemStack pickupFirstNonEmpty(Container container) {
+		for (int slot = 0; slot < container.getContainerSize(); slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (!stack.isEmpty())
+				return container.removeItem(slot, Math.min(16, stack.getCount()));
+		}
+		return ItemStack.EMPTY;
 	}
 
 	/**
@@ -191,6 +216,8 @@ public abstract class TransportItemsBetweenContainersMixin {
 	 * position, so getting it wrong means the item migrates between copper chests. */
 	@Inject(method = "pickUpItems", at = @At("RETURN"))
 	private void cgp$notePickup(PathfinderMob body, Container container, CallbackInfo ci) {
+		PICKING.remove();
+
 		if (!CgpConfig.ENABLED.get())
 			return;
 

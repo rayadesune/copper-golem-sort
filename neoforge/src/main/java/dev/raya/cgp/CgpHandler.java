@@ -1,10 +1,6 @@
 package dev.raya.cgp;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -153,9 +149,8 @@ public final class CgpHandler {
 		// CompoundContainer with no position - so the position observed here is kept for it.
 		CgpTargets.remember(golem, blockPos(key));
 
-		// No reordering here on purpose. The chest is ordered once, at the pickup itself
-		// (putStuckLast), so "what the golem will take next" has exactly one implementation and
-		// the chest is never rewritten twice for the same decision.
+		// Nothing is reordered here, and nothing is reordered anywhere else: the pickup picks the
+		// slot it wants (slotToPickUp), so the chest keeps the order its owner left it in.
 
 		recordObservation(golem, memory, key, container, copperChest, now);
 		GolemMemoryStore.markDirty(golem);
@@ -227,84 +222,30 @@ public final class CgpHandler {
 	}
 
 	/**
-	 * Orders a copper chest by that one rule: deliverable stacks first, stuck stacks behind them,
-	 * the relative order inside each group untouched.
+	 * Which slot a pickup should take from, or -1 when the chest holds nothing worth carrying.
 	 *
-	 * <p>Vanilla's pickup takes whatever sits in the first non-empty slot and nothing else, so
-	 * ordering the chest is the same as ordering the pickups: a deliverable stack is always taken
-	 * before a stuck one, and a stuck one only comes up once nothing else is left - which is also
-	 * when its back-off is allowed to expire and the chest is re-probed. A batch therefore drains
-	 * in one pass and leaves only the undeliverable stacks behind, instead of cycling one of them.
+	 * <p>Vanilla takes the first non-empty slot, which is why this fork used to rewrite the chest
+	 * so a stuck stack would not sit in front. Choosing the slot makes that rewrite unnecessary:
+	 * the chest keeps the order its owner left it in, nothing is written, and a player with the
+	 * chest open sees no flicker.
 	 *
-	 * <p>Runs at the pickup, the only moment the order matters, and does nothing when the chest is
-	 * already ordered or when a player has it open (slot writes under an open window flicker).
-	 *
-	 * @return true when the container was rewritten.
+	 * <p>Priority, decided once per pickup: the first stack that has a destination, then - only
+	 * when none has one - the first stack that has not failed yet (it needs one honest attempt
+	 * before it can be judged), and nothing at all when every stack is already marked. A marked
+	 * stack therefore only comes up once the mark has expired, which is the retry schedule.
 	 */
-	public static boolean putStuckLast(CopperGolem golem, Container container, ChestKey self, long now) {
-		if (!CgpConfig.DEMOTE_BLOCKED.get())
-			return false;
-
-		if (Containers.isViewed(golem.level(), blockPos(self), container))
-			return false;
-
-		int size = container.getContainerSize();
-		List<ItemStack> deliverable = new ArrayList<>(size);
-		List<ItemStack> blocked = new ArrayList<>(size);
-		Map<Item, Boolean> verdicts = new HashMap<>();
-
-		for (int slot = 0; slot < size; slot++) {
+	public static int slotToPickUp(CopperGolem golem, Container container, ChestKey self, long now) {
+		int untried = -1;
+		for (int slot = 0; slot < container.getContainerSize(); slot++) {
 			ItemStack stack = container.getItem(slot);
 			if (stack.isEmpty())
 				continue;
-			boolean stuck = verdicts.computeIfAbsent(stack.getItem(),
-				key -> isStuckNow(golem, self, key, now));
-			if (stuck)
-				blocked.add(stack.copy());
-			else
-				deliverable.add(stack.copy());
+			if (!isStuckNow(golem, self, stack.getItem(), now))
+				return slot;
+			if (untried < 0 && !isUnplaceableNow(golem, stack.getItem()))
+				untried = slot;
 		}
-
-		// All stuck: reordering would only churn the chest, and the caller skips it anyway. All
-		// deliverable: already the order a pickup wants.
-		if (deliverable.isEmpty() || blocked.isEmpty())
-			return false;
-
-		if (alreadyInPickupOrder(container, size, deliverable, blocked))
-			return false;
-
-		int slot = 0;
-		for (ItemStack stack : deliverable)
-			container.setItem(slot++, stack);
-		for (ItemStack stack : blocked)
-			container.setItem(slot++, stack);
-		while (slot < size)
-			container.setItem(slot++, ItemStack.EMPTY);
-
-		container.setChanged();
-
-		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			ModLog.info("[cgp] {} stuck stack(s) moved last, {} deliverable in front ({})",
-				blocked.size(), deliverable.size(), self);
-		}
-		return true;
-	}
-
-	/** True when the non-empty stacks already appear in "deliverable then stuck" order. Empty
-	 * slots are skipped, so a hole in the middle of a chest does not by itself force a rewrite. */
-	private static boolean alreadyInPickupOrder(Container container, int size,
-		List<ItemStack> deliverable, List<ItemStack> blocked) {
-		int index = 0;
-		for (List<ItemStack> group : List.of(deliverable, blocked)) {
-			for (ItemStack expected : group) {
-				while (index < size && container.getItem(index).isEmpty())
-					index++;
-				if (index >= size || !ItemStack.matches(container.getItem(index), expected))
-					return false;
-				index++;
-			}
-		}
-		return true;
+		return untried;
 	}
 
 	/**

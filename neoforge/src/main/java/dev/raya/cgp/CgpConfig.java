@@ -35,7 +35,6 @@ public final class CgpConfig {
 	public static final ModConfigSpec.BooleanValue SIMILAR_REQUIRE_EMPTY_SLOT;
 	public static final ModConfigSpec.BooleanValue SIMILAR_DEBUG;
 
-	public static final ModConfigSpec.BooleanValue DEMOTE_BLOCKED;
 	public static final ModConfigSpec.BooleanValue SKIP_STUCK_CHESTS;
 
 	static {
@@ -95,10 +94,6 @@ public final class CgpConfig {
 			.define("debug", false);
 		b.pop();
 
-		DEMOTE_BLOCKED = b.comment("Order a copper chest at pickup time: deliverable stacks in front, stacks with "
-				+ "nowhere to go behind them. This is the only pickup rule - with it off the chest keeps "
-				+ "whatever order it has and a stuck front stack is retried on every pass.")
-			.define("demote-blocked", true);
 		SKIP_STUCK_CHESTS = b.comment("Do not walk to a copper chest whose every stack is known to have nowhere "
 				+ "to go. Such a trip can only end in picking a stuck stack up, timing out and putting it back; "
 				+ "skipping the chest lets the golem serve the others first. The give-up mark still expires, so "
