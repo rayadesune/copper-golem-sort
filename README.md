@@ -23,9 +23,9 @@ In vanilla, a copper golem re-evaluates every chest on every pass: it walks over
 | **Informed skipping** | A chest known not to match is rejected without the walk and the examine. |
 | **Same-category deposits** | A chest holding any wool colour accepts any other wool colour, a chest of oak planks accepts spruce — one destination chest per *category* instead of one per item type. 76 groups cover 986 items out of the box. |
 | **Post-deposit tidying** | 2 s after a deposit the chest is compacted: partial stacks of the same item merged into full ones, then stacks ordered by category. Chests you have open are skipped. |
-| **Bounded stall breaker** | An item nothing accepts is carried back to the copper chest it came from and put down there — the ordinary delivery trip, watching included, with that one chest as the destination. Soft deadline 30 s, hard cap 120 s; if the chest cannot be reached or is full, the load is parked on the spot instead. |
-| **Pickup order** | Vanilla takes the first non-empty slot; this fork chooses the slot instead, so the chest is never rewritten. Deliverable stacks go first, a stack that has never failed gets one honest try after them, and a chest holding nothing but failed stacks is refused instead of walked to. |
-| **Carry goes back where it came from** | A give-up walks the stack back to the copper chest it was taken from, not the nearest one — otherwise one chest silently collects everything the other could not deliver, and a stack that appears in a chest the golem never visited reads as a teleport. |
+| **Bounded stall breaker** | An item nothing accepts is carried back to a copper chest and put down there — the ordinary delivery trip, watching included. The chest it came from is tried first; if that one is full or unreachable the golem walks on to the next copper chest. Soft deadline 30 s, hard cap 120 s; only when no copper chest can take the load is it parked on the spot. |
+| **Pickup order** | Every copper chest has one ordered list of the item types it holds, and that list is the whole pickup rule: take the first entry that is still in the chest. A stack that comes back unplaced moves to the back of the list and rests there, so a batch drains front to back and a chest holding nothing but homeless stacks is left alone instead of being emptied and refilled once per trip. Vanilla's first-non-empty-slot rule never applies, and the chest is never rewritten. |
+| **Carry goes back where it came from** | The walk back starts at the copper chest the stack was taken from, not the nearest one — otherwise one chest silently collects everything the others could not deliver, and a stack that appears in a chest the golem never walked to reads as a teleport. |
 
 ![Memory](Images/MEMORY.png)
 ![Gossip](Images/GOSSIP.png)
@@ -76,10 +76,9 @@ Every setting is documented inline in [config.yml](src/main/resources/config.yml
 | `tidy.enabled` | `true` | Post-deposit compaction. `merge` folds partial stacks together, `sort` orders by category. |
 | `tidy.delay-ticks` | `40` | Wait before tidying, so vanilla's own insertion finishes first. |
 | `tidy.skip-viewed` | `true` | Skip chests a player has open. **Do not set this to `false`** — it races with dragging items around. |
-| `give-up.unplaceable-ttl-seconds` | `20` | How long an item stays marked "unplaceable" — this doubles as the retry clock, and it is what lets a stuck golem discover a chest placed after the fact. |
+| `give-up.retry-seconds` | `20` | How long a stack rests at the back of a copper chest's pickup list after a trip that could not place it. Doubles per further failure (20 → 40 → 80 → 160 → 300 s); the first failure uses exactly this value, so a chest placed afterwards is noticed quickly. |
 | `give-up.fallback-to-any-container` | `true` | When no copper chest can take the item back, try nearby chests and barrels before dropping it. |
 | `give-up.hold-timeout-ticks` | `600` | Soft deadline (30 s) for a golem holding an item no chest accepted. The hard cap is 4× this. |
-| `skip-stuck-chests` | `true` | Do not walk to a copper chest whose every stack has already failed a deposit — such a trip can only end in picking a stuck stack up, timing out and putting it back. The others get served first; the give-up back-off still re-opens the chest eventually. Deliberately stricter than the ordering rule: it never acts on a guess, because skipping on a guess could stall a category whose destination chest was just emptied. |
 
 ## Good to know
 
@@ -87,7 +86,9 @@ Vanilla's rule: a storage chest accepts an item only if it is **empty**, or **al
 
 This fork widens that one rule and leaves the rest alone: a chest also accepts an item that belongs to the **same category** as something it already holds (`similar-items.groups`). With `similar-items.enabled: false` you get exact upstream behaviour back — plan roughly one destination chest per item type. With it on, one chest per category is enough, which is usually four or five times fewer chests.
 
-Items that had nowhere to go are always served last, and that is the whole pickup rule — but it is enforced on the *pickup*, not on the chest. Vanilla takes whatever sits in the first non-empty slot; this fork chooses the slot instead, so a copper chest is never reordered and keeps exactly the layout its owner left it in. Each pickup takes the first stack that has a destination, then — only when none has one — the first stack that has never failed, and nothing at all when every stack has already failed, in which case the chest is skipped entirely. A batch therefore drains in one pass, the undeliverable stacks simply stay where they are instead of being carried around and timed out, and the mark still expires on a doubling back-off (20 s → 40 → 80 → 160 → 300 s), which is what lets it notice a destination chest placed afterwards.
+Pickups are governed by one list per copper chest: the item types it holds, in the order they should be tried. The golem takes the first entry that is still in the chest and out of its rest period; a stack it had to carry back unplaced moves to the back of that list and rests there, doubling the wait on every further failure. That single rule replaces what used to be three (a demotion pass over the chest, a separate registry of unplaceable items, and a skip decision on top) and produces the same behaviour with one move: a batch drains front to back, the stacks with nowhere to go collect at the end, and a chest holding nothing but those stacks is left alone until one of them comes due. The chest itself is never reordered, and a player with it open sees nothing happen.
+
+When even the walk back fails — the origin chest filled up while the golem was away — it does not teleport the load anywhere: it walks on to the next copper chest and puts it there. Parking the stack where the golem stands is what happens only when no copper chest can take it at all.
 
 ## Upgrading from Copper Golem Patch
 

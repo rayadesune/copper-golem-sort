@@ -11,16 +11,16 @@ import net.minecraft.world.entity.animal.golem.CopperGolem;
  * Live memory per golem. Weak keys so a despawned entity's cache is reclaimed; the authoritative
  * copy is always the entity's own custom data, reloaded on demand.
  *
- * <p>Chest memory and give-up marks are tracked separately because they are written by different
+ * <p>Chest memory and pickup lists are tracked separately because they are written by different
  * code paths and are usually not dirty at the same time - one shared flag would rewrite both
  * whenever either changed.
  */
 public final class GolemMemoryStore {
 
 	private static final Map<CopperGolem, ChestMemory> CACHE = new WeakHashMap<>();
-	private static final Map<CopperGolem, UnplaceableRegistry> UNPLACEABLE = new WeakHashMap<>();
+	private static final Map<CopperGolem, PickupQueues> QUEUES = new WeakHashMap<>();
 	private static final Set<CopperGolem> MEMORY_DIRTY = Collections.newSetFromMap(new WeakHashMap<>());
-	private static final Set<CopperGolem> UNPLACEABLE_DIRTY = Collections.newSetFromMap(new WeakHashMap<>());
+	private static final Set<CopperGolem> QUEUES_DIRTY = Collections.newSetFromMap(new WeakHashMap<>());
 
 	private GolemMemoryStore() {
 	}
@@ -29,16 +29,16 @@ public final class GolemMemoryStore {
 		return CACHE.computeIfAbsent(golem, ChestMemoryCodec::load);
 	}
 
-	public static UnplaceableRegistry unplaceableOf(CopperGolem golem) {
-		return UNPLACEABLE.computeIfAbsent(golem, UnplaceableCodec::load);
+	public static PickupQueues queuesOf(CopperGolem golem) {
+		return QUEUES.computeIfAbsent(golem, PickupQueueCodec::load);
 	}
 
 	public static void markDirty(CopperGolem golem) {
 		MEMORY_DIRTY.add(golem);
 	}
 
-	public static void markUnplaceableDirty(CopperGolem golem) {
-		UNPLACEABLE_DIRTY.add(golem);
+	public static void markQueuesDirty(CopperGolem golem) {
+		QUEUES_DIRTY.add(golem);
 	}
 
 	/** Replaces a golem's live chest memory - gossip merges two memories and installs the result. */
@@ -47,14 +47,9 @@ public final class GolemMemoryStore {
 		MEMORY_DIRTY.add(golem);
 	}
 
-	public static void putUnplaceable(CopperGolem golem, UnplaceableRegistry registry) {
-		UNPLACEABLE.put(golem, registry);
-		UNPLACEABLE_DIRTY.add(golem);
-	}
-
 	/** Writes any golem whose memory changed since the last flush. Called from one server tick hook. */
 	public static void flushDirty() {
-		if (MEMORY_DIRTY.isEmpty() && UNPLACEABLE_DIRTY.isEmpty())
+		if (MEMORY_DIRTY.isEmpty() && QUEUES_DIRTY.isEmpty())
 			return;
 
 		for (CopperGolem golem : MEMORY_DIRTY) {
@@ -64,18 +59,18 @@ public final class GolemMemoryStore {
 		}
 		MEMORY_DIRTY.clear();
 
-		for (CopperGolem golem : UNPLACEABLE_DIRTY) {
-			UnplaceableRegistry registry = UNPLACEABLE.get(golem);
-			if (registry != null && golem.isAlive())
-				UnplaceableCodec.save(golem, registry);
+		for (CopperGolem golem : QUEUES_DIRTY) {
+			PickupQueues queues = QUEUES.get(golem);
+			if (queues != null && golem.isAlive())
+				PickupQueueCodec.save(golem, queues);
 		}
-		UNPLACEABLE_DIRTY.clear();
+		QUEUES_DIRTY.clear();
 	}
 
 	public static void forget(CopperGolem golem) {
 		CACHE.remove(golem);
-		UNPLACEABLE.remove(golem);
+		QUEUES.remove(golem);
 		MEMORY_DIRTY.remove(golem);
-		UNPLACEABLE_DIRTY.remove(golem);
+		QUEUES_DIRTY.remove(golem);
 	}
 }

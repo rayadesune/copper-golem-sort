@@ -20,7 +20,7 @@ public final class CgpConfig {
 	public static final ModConfigSpec.IntValue MEMORY_MAX_ENTRIES;
 	public static final ModConfigSpec.IntValue MEMORY_TTL_SECONDS;
 
-	public static final ModConfigSpec.IntValue UNPLACEABLE_TTL_SECONDS;
+	public static final ModConfigSpec.IntValue RETRY_SECONDS;
 	public static final ModConfigSpec.BooleanValue FALLBACK_TO_ANY_CONTAINER;
 	public static final ModConfigSpec.IntValue HOLD_TIMEOUT_TICKS;
 
@@ -34,8 +34,6 @@ public final class CgpConfig {
 	public static final ModConfigSpec.BooleanValue SIMILAR_ENABLED;
 	public static final ModConfigSpec.BooleanValue SIMILAR_REQUIRE_EMPTY_SLOT;
 	public static final ModConfigSpec.BooleanValue SIMILAR_DEBUG;
-
-	public static final ModConfigSpec.BooleanValue SKIP_STUCK_CHESTS;
 
 	static {
 		ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -62,11 +60,14 @@ public final class CgpConfig {
 		b.pop();
 
 		b.push("give-up");
-		UNPLACEABLE_TTL_SECONDS = b.comment("How long an item with nowhere to go stays marked as unplaceable.")
-			.defineInRange("unplaceable-ttl-seconds", 20, 1, 600);
-		FALLBACK_TO_ANY_CONTAINER = b.comment("When no chest accepts the item, try any nearby container second.")
+		RETRY_SECONDS = b.comment("How long a stack rests at the back of a copper chest's pickup list after a trip "
+				+ "that could not place it. Doubles with each further failure, capped at 300 s; the first failure "
+				+ "uses exactly this value, so a chest placed next to a golem is still noticed quickly.")
+			.defineInRange("retry-seconds", 20, 1, 600);
+		FALLBACK_TO_ANY_CONTAINER = b.comment("When no copper chest can take the item back, try any nearby container "
+				+ "second. Only a last resort: the walk back always prefers a copper chest first.")
 			.define("fallback-to-any-container", true);
-		HOLD_TIMEOUT_TICKS = b.comment("Ticks a golem may hold an undeliverable item before dropping it.")
+		HOLD_TIMEOUT_TICKS = b.comment("Ticks a golem may hold an item no chest accepted before walking it back.")
 			.defineInRange("hold-timeout-ticks", 600, 20, 24000);
 		b.pop();
 
@@ -93,12 +94,6 @@ public final class CgpConfig {
 		SIMILAR_DEBUG = b.comment("Log every same-category decision.")
 			.define("debug", false);
 		b.pop();
-
-		SKIP_STUCK_CHESTS = b.comment("Do not walk to a copper chest whose every stack is known to have nowhere "
-				+ "to go. Such a trip can only end in picking a stuck stack up, timing out and putting it back; "
-				+ "skipping the chest lets the golem serve the others first. The give-up mark still expires, so "
-				+ "the chest is re-probed on the back-off schedule in case a destination appeared since.")
-			.define("skip-stuck-chests", true);
 
 		SPEC = b.build();
 	}

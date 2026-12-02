@@ -1,15 +1,15 @@
 package dev.raya.cgp;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.Optional;
+import java.util.List;
 import java.util.Set;
 
 import dev.raya.cgp.gossip.CarryWatch;
 import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.memory.ChestMemory;
 import dev.raya.cgp.memory.GolemMemoryStore;
-import dev.raya.cgp.memory.MemoryEntry;
-import dev.raya.cgp.memory.UnplaceableRegistry;
+import dev.raya.cgp.memory.PickupQueue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
@@ -20,6 +20,11 @@ import net.minecraft.world.item.Items;
 /**
  * The decisions the mixins ask for. Kept out of the mixin classes so the logic can be read (and
  * tested) without mixin plumbing in the way.
+ *
+ * <p>Two questions live here. Deposits: which container accepts what the golem carries
+ * ({@link #acceptsDeposit}, {@link #worthVisiting}). Pickups: which stack to take out of a copper
+ * chest, answered by that chest's {@link PickupQueue} - one ordered list, first ready entry wins,
+ * a stack that comes back unplaced moves to the back ({@link #slotToPickUp}, {@link #noteFailure}).
  */
 public final class CgpHandler {
 
@@ -105,31 +110,6 @@ public final class CgpHandler {
 			copperChest, now, CgpConfig.MEMORY_MAX_ENTRIES.get());
 	}
 
-	/** True when memory says this chest will definitely refuse the golem's current item. */
-	public static boolean isKnownMismatch(CopperGolem golem, ChestMemory memory, ChestKey key) {
-		Optional<MemoryEntry> entry = memory.get(key);
-		if (entry.isEmpty())
-			return false;
-
-		MemoryEntry remembered = entry.get();
-		if (!remembered.isDepositTarget())
-			return true;
-
-		ItemStack hand = golem.getMainHandItem();
-		if (hand.isEmpty())
-			return false;
-
-		Item item = hand.getItem();
-		if (remembered.contains(item))
-			return false;
-
-		SimilarItems similar = CgpMod.similarItems();
-		if (similar.enabled() && similar.sharesGroupWithAny(item, remembered.allItems()))
-			return false;
-
-		return true;
-	}
-
 	/**
 	 * Called for every candidate chest while the golem searches for a place to drop its load.
 	 * Records what is inside and answers "is this chest worth walking to at all".
@@ -143,7 +123,6 @@ public final class CgpHandler {
 			return true;
 
 		ChestMemory memory = GolemMemoryStore.memoryOf(golem);
-		UnplaceableRegistry unplaceable = GolemMemoryStore.unplaceableOf(golem);
 
 		// The deposit hook is only handed a Container, and a double chest's container is a
 		// CompoundContainer with no position - so the position observed here is kept for it. The
@@ -152,28 +131,17 @@ public final class CgpHandler {
 		CgpTargets.remember(golem, blockPos(key));
 		CgpTargets.rememberContainer(container, blockPos(key));
 
-		// Nothing is reordered here, and nothing is reordered anywhere else: the pickup picks the
-		// slot it wants (slotToPickUp), so the chest keeps the order its owner left it in.
-
 		recordObservation(golem, memory, key, container, copperChest, now);
 		GolemMemoryStore.markDirty(golem);
 
-		if (!copperChest && container.isEmpty()) {
-			// A previously-unviable item could now fit here - give every give-up mark a fresh chance
-			// instead of waiting out its TTL.
-			clearUnplaceableIfEmpty(golem, container);
-		}
-
 		ItemStack hand = golem.getMainHandItem();
 		if (hand.isEmpty()) {
-			// A copper chest whose every stack is known to have nowhere to go can only end a trip
-			// one way: pick one up, find nothing that takes it, time out, put it straight back.
-			// Let the golem serve the chests that can still move something first; the back-off on
-			// the give-up mark re-opens this one later, so a freshly placed destination is noticed.
-			if (copperChest && CgpConfig.SKIP_STUCK_CHESTS.get()
-				&& onlyHoldsStuck(golem, container))
+			// Looking for something to pick up. The chest's own list answers whether there is
+			// anything to take: every stack in it may be resting after a trip that went nowhere, in
+			// which case walking over would only re-carry the same stack around again.
+			if (copperChest && !hasPickableNow(golem, container, key, now))
 				return false;
-			return true; // looking for something to pick up, leave vanilla alone
+			return true;
 		}
 
 		// Everything vanilla itself would accept stays untouched.
@@ -191,10 +159,6 @@ public final class CgpHandler {
 		}
 
 		if (acceptsDeposit(golem, container)) {
-			// This chest takes the item after all - whatever the golem gave up on earlier is
-			// resolved now, so the mark must go or the next trip skips this chest again.
-			if (unplaceable.clear(hand.getItem()))
-				GolemMemoryStore.markUnplaceableDirty(golem);
 			CarryWatch.targetAccepted(golem);
 			return true;
 		}
@@ -207,192 +171,82 @@ public final class CgpHandler {
 		return false;
 	}
 
-	/**
-	 * The ordering verdict for one stack: it is stuck when no remembered deposit target would take
-	 * it - either the item already failed a deposit and its back-off has not run out, or the golem
-	 * has seen enough chests to conclude that none of them accepts it.
-	 *
-	 * <p>Only ever used to decide slot order. Being wrong here costs nothing (a misjudged stack is
-	 * simply taken after the others); being wrong about skipping is not, which is why the refusal
-	 * path asks the stricter {@link #onlyHoldsStuck} instead.
-	 */
-	public static boolean isStuckNow(CopperGolem golem, ChestKey self, Item item, long now) {
-		if (!CgpConfig.ENABLED.get() || item == null || item == Items.AIR)
-			return false;
+	/** The item types a chest holds, in slot order, one entry per type. */
+	public static List<Item> presentItems(Container container) {
+		List<Item> present = new ArrayList<>();
+		for (int slot = 0; slot < container.getContainerSize(); slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (!stack.isEmpty() && !present.contains(stack.getItem()))
+				present.add(stack.getItem());
+		}
+		return present;
+	}
 
-		return isBlockedElsewhere(GolemMemoryStore.memoryOf(golem), self,
-			GolemMemoryStore.unplaceableOf(golem), item, now);
+	/** True when the chest's list has something that can be taken right now. */
+	public static boolean hasPickableNow(CopperGolem golem, Container container, ChestKey key, long now) {
+		return slotToPickUp(golem, container, key, now) >= 0;
 	}
 
 	/**
-	 * Which slot a pickup should take from, or -1 when the chest holds nothing worth carrying.
+	 * Which slot a pickup should take from, or -1 when the chest has nothing to offer right now.
 	 *
-	 * <p>Vanilla takes the first non-empty slot, which is why this fork used to rewrite the chest
-	 * so a stuck stack would not sit in front. Choosing the slot makes that rewrite unnecessary:
-	 * the chest keeps the order its owner left it in, nothing is written, and a player with the
-	 * chest open sees no flicker.
+	 * <p>The chest's {@link PickupQueue} decides, and only it: the first entry that is still in the
+	 * chest and out of its rest period is the one that gets taken. Vanilla would take the first
+	 * non-empty slot, which is why this fork used to rewrite the chest instead - choosing the slot
+	 * keeps the chest exactly as its owner left it, and there is no second place that has to agree
+	 * about what comes first.
 	 *
-	 * <p>Priority, decided once per pickup: the first stack that has a destination, then - only
-	 * when none has one - the first stack that has not failed yet (it needs one honest attempt
-	 * before it can be judged), and nothing at all when every stack is already marked. A marked
-	 * stack therefore only comes up once the mark has expired, which is the retry schedule.
+	 * <p>-1 is not an error: it means every stack in the chest is resting after a trip that ended
+	 * nowhere, so the chest is left alone until the next one comes due.
 	 */
 	public static int slotToPickUp(CopperGolem golem, Container container, ChestKey self, long now) {
-		int untried = -1;
+		if (!CgpConfig.ENABLED.get() || container.isEmpty())
+			return -1;
+
+		List<Item> present = presentItems(container);
+		PickupQueue queue = queueOf(golem, self);
+		if (queue.sync(present, now))
+			GolemMemoryStore.markQueuesDirty(golem);
+
+		Item next = queue.next(present, now);
+		if (next == null)
+			return -1;
+
 		for (int slot = 0; slot < container.getContainerSize(); slot++) {
 			ItemStack stack = container.getItem(slot);
-			if (stack.isEmpty())
-				continue;
-			if (!isStuckNow(golem, self, stack.getItem(), now))
+			if (!stack.isEmpty() && stack.getItem() == next)
 				return slot;
-			if (untried < 0 && !isUnplaceableNow(golem, stack.getItem()))
-				untried = slot;
 		}
-		return untried;
+		return -1;
 	}
 
 	/**
-	 * True when {@code container} holds at least one stack and every one of them has actually
-	 * failed a deposit recently. Walking to such a copper chest buys nothing: whatever gets picked
-	 * up is carried around until the hold timeout and then put straight back, which is the loop
-	 * this check exists to avoid.
-	 *
-	 * <p>Deliberately stricter than {@link #isStuckNow}: skipping a chest is a decision that can
-	 * stall sorting permanently, so it only ever acts on evidence (a deposit that really failed),
-	 * never on a guess. The memory-based verdict would misfire here - an empty destination chest
-	 * does not count as "would take it" (that rule exists to stop everything from looking
-	 * deliverable at once), so emptying a category chest would make its whole category look stuck
-	 * and the golem would stop fetching it.
+	 * A carry came back unplaced: that type moves to the back of its chest's list and rests there.
+	 * This is the only thing that ever demotes a stack - evidence, never a guess.
 	 */
-	public static boolean onlyHoldsStuck(CopperGolem golem, Container container) {
-		boolean sawAny = false;
-		for (int slot = 0; slot < container.getContainerSize(); slot++) {
-			ItemStack stack = container.getItem(slot);
-			if (stack.isEmpty())
-				continue;
-			sawAny = true;
-			if (!isUnplaceableNow(golem, stack.getItem()))
-				return false;
-		}
-		return sawAny;
-	}
-
-	/**
-	 * "Do we know of any chest that would take this?" - the inverse of what the deposit rule
-	 * accepts, asked against remembered contents so it can be answered before the golem walks
-	 * anywhere.
-	 *
-	 * <p>Exact matches count even in a full chest (an existing stack can still grow), which mirrors
-	 * vanilla's own leaving-items rule.
-	 *
-	 * <p>An empty chest is deliberately not counted, even though it would accept anything. Every
-	 * remembered type would claim it at the same time, so each claim would make all the others look
-	 * like they already have a home and nothing would ever be demoted - one empty chest the golems
-	 * could not reach stalled sorting outright. Emptiness still makes a chest worth visiting; that
-	 * is a reason to walk somewhere, not evidence about where a particular item belongs.
-	 */
-	private static boolean isDeliverable(ChestMemory memory, ChestKey self, Item item) {
-		SimilarItems similarity = CgpMod.similarItems();
-
-		for (MemoryEntry entry : memory.asMap().values()) {
-			if (entry.key().equals(self) || !entry.isDepositTarget()) {
-				// A copper chest is the golem's own storage; it never receives a deposit, and
-				// letting one vouch for the other would make every item they share look deliverable
-				// forever.
-				continue;
-			}
-			if (entry.contains(item))
-				return true;
-			if (!entry.hasFreeSlot())
-				continue;
-			if (entry.isEmpty())
-				continue;
-			if (similarity.enabled() && similarity.sharesGroupWithAny(item, entry.allItems()))
-				return true;
-		}
-		return false;
-	}
-
-	/**
-	 * True when this item type should not be carried: it failed recently, or nothing in the known
-	 * chests accepts it.
-	 *
-	 * <p>The second half only fires once the golem has actually looked at some other chest - with
-	 * an empty or single-entry memory "no destination known" is ignorance, not evidence, and
-	 * reordering on ignorance would shuffle a player's chest for nothing.
-	 */
-	private static boolean isBlockedElsewhere(ChestMemory memory, ChestKey self,
-		UnplaceableRegistry unplaceable, Item item, long now) {
-		if (isDeliverable(memory, self, item))
-			return false;
-		return isUnplaceable(unplaceable, item, now) || knowsAnyDepositTarget(memory, self);
-	}
-
-	/** Has the golem actually looked at a container that could receive items? Only then does "no
-	 * destination known" mean anything. */
-	private static boolean knowsAnyDepositTarget(ChestMemory memory, ChestKey self) {
-		for (MemoryEntry entry : memory.asMap().values()) {
-			if (!entry.key().equals(self) && entry.isDepositTarget())
-				return true;
-		}
-		return false;
-	}
-
-	private static boolean isUnplaceable(UnplaceableRegistry unplaceable, Item item, long now) {
-		// Judged against the per-mark back-off window, not the raw configured TTL: a type that has
-		// failed four trips in a row should not be re-probed at the same 20-second cadence, but the
-		// first failure still has to expire fast enough to notice a chest placed next to the golem.
-		return unplaceable.get(item)
-			.filter(mark -> !mark.isStaleForRetry(CgpConfig.UNPLACEABLE_TTL_SECONDS.get(), now))
-			.isPresent();
-	}
-
-	/**
-	 * Records that an item has nowhere to go. Called when a deposit attempt actually fails, which is
-	 * the only honest evidence - guessing from memory alone can deadlock, because once nothing is
-	 * picked up no destination is ever validated again.
-	 */
-	public static void markUnplaceable(CopperGolem golem, Item item) {
-		if (!CgpConfig.ENABLED.get() || item == null || item == Items.AIR)
+	public static void noteFailure(CopperGolem golem, ChestKey key, Item item, long now) {
+		if (!CgpConfig.ENABLED.get() || key == null || item == null || item == Items.AIR)
 			return;
 
-		GolemMemoryStore.unplaceableOf(golem)
-			.markUnplaceable(item, System.currentTimeMillis(), CgpConfig.MEMORY_MAX_ENTRIES.get());
-		GolemMemoryStore.markUnplaceableDirty(golem);
+		queueOf(golem, key).failed(item, now, CgpConfig.RETRY_SECONDS.get());
+		GolemMemoryStore.markQueuesDirty(golem);
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
-			ModLog.info("[cgp] {} gave up on {}", golem.getName().getString(), item);
+			ModLog.info("[cgp] {} gave up on {}, back of the list at {}", golem.getName().getString(),
+				item, blockPos(key));
 	}
 
-	/**
-	 * A chest that turned out to be empty could hold a previously-unviable item now, so every
-	 * give-up mark gets a fresh chance instead of waiting out its TTL.
-	 */
-	public static void clearUnplaceableIfEmpty(CopperGolem golem, Container container) {
-		if (!CgpConfig.ENABLED.get() || !container.isEmpty())
+	/** A delivery landed, so the type is welcome somewhere: its back-off is forgotten. */
+	public static void noteDelivered(CopperGolem golem, ChestKey key, Item item) {
+		if (!CgpConfig.ENABLED.get() || key == null || item == null || item == Items.AIR)
 			return;
 
-		UnplaceableRegistry unplaceable = GolemMemoryStore.unplaceableOf(golem);
-		if (unplaceable.clearAll())
-			GolemMemoryStore.markUnplaceableDirty(golem);
+		queueOf(golem, key).delivered(item);
+		GolemMemoryStore.markQueuesDirty(golem);
 	}
 
-	/** A deposit actually landed, so the mark for that item is stale by definition. */
-	public static void clearUnplaceable(CopperGolem golem, Item item) {
-		if (!CgpConfig.ENABLED.get() || item == null || item == Items.AIR)
-			return;
-
-		if (GolemMemoryStore.unplaceableOf(golem).clear(item))
-			GolemMemoryStore.markUnplaceableDirty(golem);
-	}
-
-	/**
-	 * True when this item recently had nowhere to go and there is no reason to believe that
-	 * changed. Used to keep a golem from picking the same stuck stack back up out of its copper
-	 * chest on every pass - the mark expires on its own, so a newly placed chest is still noticed.
-	 */
-	public static boolean isUnplaceableNow(CopperGolem golem, Item item) {
-		return isUnplaceable(GolemMemoryStore.unplaceableOf(golem), item, System.currentTimeMillis());
+	public static PickupQueue queueOf(CopperGolem golem, ChestKey key) {
+		return GolemMemoryStore.queuesOf(golem).get(key);
 	}
 
 	private static BlockPos blockPos(ChestKey key) {

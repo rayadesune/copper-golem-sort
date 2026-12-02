@@ -18,11 +18,11 @@ NeoForge 没有这三个事件，`TransportItemsBetweenContainers` 的决策全�
 ## 五个注入点（`TransportItemsBetweenContainersMixin`）
 
 1. `matchesLeavingItemsRequirement` RETURN → 同类物品也能投递（`CgpHandler.acceptsDeposit`）
-2. `isTargetValidToPick` RETURN → 记录箱子内容 + 铜箱沉底 + 跳过不该去的箱子（`CgpHandler.worthVisiting`）
+2. `isTargetValidToPick` RETURN → 记录箱子内容；铜箱用**取货清单**判断值不值得走（`CgpHandler.worthVisiting`）
 3. `addItemsToContainer` RETURN → **唯一能观测到投递结果的地方**。手上数量变少 = 投进去了
-   （→ 排一次整理）；数量不变 = 被拒（→ 标记该物品无处可放）
-4. `pickUpItems` HEAD → 已知无处可放的物品不再被反复拿起
-5. `pickUpItems` RETURN → 记下这摞物品来自哪个铜箱，放弃时放回原处
+   （→ 排一次整理 + 清掉该物品的等待），数量不变 = 被拒（→ 退回软超时）
+4. `pickUpItems` 里 `pickupItemFromContainer` 的重定向 → 按铜箱清单决定拿哪一格，而不是"第一个非空格"
+5. `pickUpItems` RETURN → 记下这摞物品来自哪个铜箱，放弃时按这个位置往回走
 
 ## 与原实现的三个行为差异
 
@@ -33,15 +33,14 @@ NeoForge 没有这三个事件，`TransportItemsBetweenContainers` 的决策全�
 - **`giveUp` 的触发点变了**。原插件靠 watchdog 轮询手持；这里同样轮询，但"这趟投递成功了"这个
   事实来自 `addItemsToContainer` 的返回值，不是事件流。
 
-## 已实测（2026-11-28，本地服务端 + RCON）
+## 已实测（2026-11-28，本地服务端 + RCON；1.3–1.5 时期，取货规则已被 1.6.0 的清单取代）
 
 场景：封闭房间，铜箱（`copper_chest`）装满，普通箱只放白羊毛，召唤铜傀儡。
 
 - 同类投放：红羊毛投进了**只含白羊毛**的箱子（原版会拒）—— 日志 `accepted via category 羊毛`
 - 投放后整理：`2 stacks -> 2 stacks, wrote 2 slots`（顺序被重排）
-- 铜箱沉底：`demoted 1 blocked stack(s), front left to 1 deliverable`
 - 无处可放：`skips ... no shared category with minecraft:diamond` +
-  `gave up on minecraft:diamond - returned to BlockPos{...}`（放回原铜箱，不是掉地上）
+  `gave up on minecraft:diamond`（1.5.0 起是走回原铜箱再放下，日志 `walking ... back to` / `put ... back in`）
 - `/cgp reload|toggle|info|tidy` 均可用
 
 ## 踩过的坑
@@ -71,9 +70,24 @@ NeoForge 没有这三个事件，`TransportItemsBetweenContainers` 的决策全�
    （空箱子按规则接受一切），每次搜索都会刷新接受时间，**抱着的物品永远不会被放弃**。
    现改回原实现语义，并在"到达后被拒"时退回软超时（原实现的 `noteDepositRejected`）。
 
-## 一个反直觉的规则（排查时先看这条）
+## 唯一一条取货规则：铜箱清单（1.6.0）
 
-`isDeliverable` 里 `entry.isEmpty() → true`：**只要记忆里有一个空箱子，就没有任何物品算"无处可放"**
-（空箱子按原版规则接受一切）。此时铜箱沉底不会触发，因为每件物品都有去处。基地里若有够不着的空箱
-（例如建在甘蔗农场里、傀儡进不去），就会出现"物品一直抱着、铜箱前排永远不动"的现象——这不是移植
-问题，是原实现的规则。处理办法是给那个空箱放点东西，或把它挪到傀儡走得到的地方。
+每个铜箱一份**清单**（`PickupQueue`，存在傀儡自己的 `cgp_queue` 数据里，不 gossip）：记录箱里出现的
+每一种物品，按尝试顺序排列。
+
+- **拿第一件**：`slotToPickUp` 取清单里第一个"还在箱里、且不在休息期"的条目，再按物品找槽位。
+  原版的"第一个非空格"不再参与。
+- **放不了就沉到底**：放弃时 `noteFailure` 把这件物品移到清单末尾，并给它一个等待期（默认 20s，
+  每次再失败翻倍，上限 300s）。某个箱子只剩下放不了的东西时，清单里没有可拿的条目 → 傀儡干脆
+  不去（`worthVisiting` 返回 false），直到某一件够时间再轮上来。
+- **清单跟着箱子走**：每次观察都 `sync` —— 被玩家拿走的物品从清单里消失，新放进来的物品追加到末尾，
+  已有顺序不动（重新按槽位排序会把旋转结果忘掉）。
+- **回程是一条链**：放弃时按"原铜箱 → 其他铜箱（按距离）"生成候选，先按能否装下过滤；某一站满了、
+  箱子没了、走不过去，就换下一站。整条链都去不了才 `park`（原铜箱 → 其他铜箱 → 其他容器）。
+
+旧的 `UnplaceableRegistry` / `isStuckNow` / `isDeliverable` / `onlyHoldsStuck` / `skip-stuck-chests`
+全部删掉了：它们是同一条规则的三种表达，现在只剩清单一个事实来源，判据是"真的失败过一次"。
+`/cgp info` 在 `similar-items.debug = true` 时会直接把每个铜箱的清单打出来（`(x,y,z): a -> b (resting)`）。
+
+> 尚未上线实测（2026-12-03，仅编译通过）。要看的三件事：清单顺序、放不了的物品是否沉到最后并进入
+> 休息期、源铜箱满时是否走到另一个铜箱而不是原地消失。

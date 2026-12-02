@@ -40,13 +40,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *   <li>{@code isTargetValidToPick} - "which chest should I walk to". Paper fires
  *       {@code ItemTransportingEntityValidateTargetEvent} from here, which is also where the plugin
  *       records what each chest holds. While a give-up is walking its load back, this is also the
- *       filter that leaves exactly one chest standing - the one the load came from.</li>
+ *       filter that leaves exactly one chest standing - the one the current leg of the walk is
+ *       heading for.</li>
  *   <li>{@code addItemsToContainer} - the only observable deposit outcome (did the stack actually
- *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" versus "mark the
- *       item as having nowhere to go".</li>
- *   <li>{@code pickUpItems} - both ends of a pickup: choose which slot to take (vanilla would take
- *       the first non-empty one), and remember where the carried stack came from so a give-up can
- *       carry it back.</li>
+ *       move). Nothing in Paper exposed this; it is what decides "tidy afterwards" and whether the
+ *       pickup list of the chest it came from keeps its back-off.</li>
+ *   <li>{@code pickUpItems} - both ends of a pickup: choose which stack to take (that copper chest's
+ *       pickup list, instead of vanilla's first non-empty slot), and remember where the carried
+ *       stack came from so a give-up can carry it back.</li>
  * </ul>
  *
  * The injections only ever turn a "no" into a "yes", drop a candidate vanilla would have walked to,
@@ -206,32 +207,32 @@ public abstract class TransportItemsBetweenContainersMixin {
 		ItemStack after = cir.getReturnValue();
 		if (after.getCount() < before) {
 			if (returning) {
-				// The load is back where it came from. The give-up mark stays - this was a return,
-				// not a delivery, and clearing it would send the golem straight back for the stack.
+				// The load is back where it came from. The list keeps the rotation it was given at
+				// give-up time - this was a return, not a delivery, and undoing it would send the
+				// golem straight back for the stack.
 				ReturnTrip.landed(golem);
 				return;
 			}
 
-			ItemStack hand = golem.getMainHandItem();
-			if (!hand.isEmpty())
-				CgpHandler.clearUnplaceable(golem, hand.getItem());
-
 			if (pos != null)
 				ContainerTidy.schedule(golem.level(), pos);
+
+			// The stack actually landed somewhere, so the type is welcome after all: the list of the
+			// chest it came from forgets its failures. Only when the hand is empty - a partial
+			// insert means the carry continues.
+			if (golem.getMainHandItem().isEmpty())
+				CarryWatch.onDelivered(golem);
 		} else {
 			// Arrived and refused: the acceptance that authorised the walk is stale, so drop the
-			// carry back to the soft deadline (Paper's noteDepositRejected) and stop carrying it.
+			// carry back to the soft deadline (Paper's noteDepositRejected). The item is rotated to
+			// the back of its pickup list when the give-up actually happens, not here - one refusal
+			// at one chest is not proof that nothing accepts it.
 			CarryWatch.targetRejected(golem);
 
 			if (returning) {
 				if (golem.level() instanceof ServerLevel level)
 					ReturnTrip.refused(level, golem, System.currentTimeMillis());
-				return;
 			}
-
-			ItemStack hand = golem.getMainHandItem();
-			if (!hand.isEmpty())
-				CgpHandler.markUnplaceable(golem, hand.getItem());
 		}
 	}
 
@@ -240,12 +241,10 @@ public abstract class TransportItemsBetweenContainersMixin {
 	 * {@code pickupItemFromContainer} always walks to the first non-empty slot, so the choice is
 	 * replaced here instead of being coaxed out of the chest by reordering its contents.
 	 *
-	 * <p>Choosing the slot has a real advantage over reordering: the chest is not written to at
-	 * all, so its owner keeps the order they left it in, a player with the chest open sees no
-	 * flicker, and there is no second place that has to agree about what "stuck" means.
-	 * {@code CgpHandler.slotToPickUp} answers with a deliverable stack when there is one, the
-	 * first untried stack when there is not, and -1 when every stack has already failed, in which
-	 * case nothing is taken and the chest is left alone until a mark expires.
+	 * <p>The chest's pickup list answers ({@code CgpHandler.slotToPickUp}): the first entry that is
+	 * still in the chest and out of its rest period is taken, which is either the stack that has
+	 * been waiting longest for a turn or - when everything left in the chest is resting after a trip
+	 * that went nowhere - nothing at all, in which case the chest is left alone.
 	 *
 	 * <p>The mob is handed over through {@link #PICKING} because a {@code @Redirect} handler only
 	 * receives the redirected method's own arguments - unlike {@code @Inject}, it cannot capture

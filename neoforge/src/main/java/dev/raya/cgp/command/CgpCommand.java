@@ -1,6 +1,7 @@
 package dev.raya.cgp.command;
 
 import java.util.Comparator;
+import java.util.Map;
 import java.util.Optional;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -8,14 +9,19 @@ import com.mojang.brigadier.context.CommandContext;
 
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpMod;
-import dev.raya.cgp.gossip.GossipTask;
+import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.memory.ChestMemory;
 import dev.raya.cgp.memory.GolemMemoryStore;
 import dev.raya.cgp.memory.MemoryEntry;
+import dev.raya.cgp.memory.PickupQueue;
+import dev.raya.cgp.memory.PickupQueues;
+import dev.raya.cgp.memory.QueueEntry;
 import dev.raya.cgp.tidy.ContainerTidy;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.golem.CopperGolem;
@@ -85,7 +91,9 @@ public final class CgpCommand {
 
 		CopperGolem golem = nearest.get();
 		ChestMemory memory = GolemMemoryStore.memoryOf(golem);
-		if (memory.size() == 0) {
+		PickupQueues queues = GolemMemoryStore.queuesOf(golem);
+
+		if (memory.size() == 0 && queues.size() == 0) {
 			reply(context, "That golem has no chest memory yet.");
 			return 1;
 		}
@@ -95,20 +103,38 @@ public final class CgpCommand {
 		long newest = memory.asMap().values().stream()
 			.mapToLong(MemoryEntry::lastSeenEpochMillis).max().orElse(0L);
 
-		int marks = GossipTask.marksOf(golem).size();
-		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - %d unplaceable item type(s)",
-			memory.size(), ago(oldest), ago(newest), marks));
+		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - %d pickup list(s)",
+			memory.size(), ago(oldest), ago(newest), queues.size()));
 
-		if (CgpConfig.SIMILAR_DEBUG.get() && marks > 0) {
-			StringBuilder list = new StringBuilder();
-			for (Item item : GossipTask.marksOf(golem).keySet()) {
-				if (!list.isEmpty())
-					list.append(", ");
-				list.append(item.toString());
+		// The lists are the whole pickup rule, so seeing one is the only way to tell why a golem
+		// took the stack it took. "resting" is the back-off of a stack that came back unplaced.
+		if (CgpConfig.SIMILAR_DEBUG.get()) {
+			long now = System.currentTimeMillis();
+			for (Map.Entry<ChestKey, PickupQueue> entry : queues.asMap().entrySet()) {
+				PickupQueue queue = entry.getValue();
+				if (queue.isEmpty())
+					continue;
+
+				StringBuilder line = new StringBuilder("(")
+					.append(entry.getKey().x()).append(',').append(entry.getKey().y())
+					.append(',').append(entry.getKey().z()).append("): ");
+
+				for (QueueEntry item : queue.entries()) {
+					if (!line.toString().endsWith(": "))
+						line.append(" -> ");
+					line.append(shortName(item.item()));
+					if (!item.isReady(now))
+						line.append(" (resting)");
+				}
+				reply(context, line.toString());
 			}
-			reply(context, "Gave up on: " + list);
 		}
 		return 1;
+	}
+
+	private static String shortName(Item item) {
+		Identifier id = BuiltInRegistries.ITEM.getKey(item);
+		return id == null ? item.toString() : id.getPath();
 	}
 
 	private static int tidy(CommandContext<CommandSourceStack> context, int radius) {
