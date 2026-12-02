@@ -5,6 +5,7 @@ import java.util.Set;
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpHandler;
 import dev.raya.cgp.CgpTargets;
+import dev.raya.cgp.Containers;
 import dev.raya.cgp.gossip.CarryWatch;
 import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.tidy.ContainerTidy;
@@ -125,9 +126,12 @@ public abstract class TransportItemsBetweenContainersMixin {
 
 	/**
 	 * Vanilla only ever takes whatever sits in the first non-empty slot, so a stack that is known
-	 * to have nowhere to go would be picked up again and again. Refusing it here is what makes a
-	 * copper chest drain in a useful order instead of cycling one stuck stack forever - the same
-	 * job {@code demoteBlockedItems} does by reordering, from the other side.
+	 * to have nowhere to go would be picked up again and again. Two things prevent that loop here:
+	 * the stuck stacks are pushed behind the deliverable ones first (so vanilla's own rule hands
+	 * out something with a home), and a chest made entirely of stuck stacks is refused outright.
+	 *
+	 * <p>The reorder is skipped while a player has the chest open - rewriting slots under an open
+	 * container makes the window flicker - but the refusal still applies, it only reads.
 	 */
 	@Inject(method = "pickUpItems", at = @At("HEAD"), cancellable = true)
 	private void cgp$skipBlockedPickup(PathfinderMob body, Container container, CallbackInfo ci) {
@@ -140,14 +144,16 @@ public abstract class TransportItemsBetweenContainersMixin {
 		if (!golem.getMainHandItem().isEmpty())
 			return;
 
-		for (int slot = 0; slot < container.getContainerSize(); slot++) {
-			ItemStack stack = container.getItem(slot);
-			if (stack.isEmpty())
-				continue;
-			if (CgpHandler.isUnplaceableNow(golem, stack.getItem()))
-				ci.cancel();
+		BlockPos pos = container instanceof ChestBlockEntity chest
+			? chest.getBlockPos()
+			: CgpTargets.lastOf(golem);
+		boolean viewed = pos != null && Containers.isViewed(golem.level(), pos, container);
+
+		if (!viewed && CgpHandler.reorderStuckBehind(golem, container))
 			return;
-		}
+
+		if (CgpHandler.onlyHoldsStuck(golem, container))
+			ci.cancel();
 	}
 
 	/**

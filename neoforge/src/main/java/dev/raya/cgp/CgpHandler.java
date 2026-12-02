@@ -176,8 +176,15 @@ public final class CgpHandler {
 		}
 
 		ItemStack hand = golem.getMainHandItem();
-		if (hand.isEmpty())
+		if (hand.isEmpty()) {
+			// A copper chest whose every stack is known to have nowhere to go can only end a trip
+			// one way: pick one up, find nothing that takes it, time out, put it straight back.
+			// Let the golem serve the chests that can still move something first; the back-off on
+			// the give-up mark re-opens this one later, so a freshly placed destination is noticed.
+			if (copperChest && CgpConfig.SKIP_STUCK_CHESTS.get() && onlyHoldsStuck(golem, container))
+				return false;
 			return true; // looking for something to pick up, leave vanilla alone
+		}
 
 		// Everything vanilla itself would accept stays untouched.
 		if (container.isEmpty()) {
@@ -317,8 +324,7 @@ public final class CgpHandler {
 	 * Empty slots are skipped, so a hole in the middle of a chest does not by itself force a
 	 * rewrite. */
 	private static boolean alreadyInPickupOrder(Container container, int size,
-		List<ItemStack> deliverable, List<ItemStack> blocked) {
-		int index = 0;
+		List<ItemStack> deliverable, List<ItemStack> blocked) {		int index = 0;
 		for (List<ItemStack> group : List.of(deliverable, blocked)) {
 			for (ItemStack expected : group) {
 				while (index < size && container.getItem(index).isEmpty())
@@ -328,6 +334,70 @@ public final class CgpHandler {
 				index++;
 			}
 		}
+		return true;
+	}
+
+	/**
+	 * True when {@code container} holds at least one stack and every one of them is currently
+	 * marked unplaceable. Walking to such a copper chest buys nothing: whatever gets picked up is
+	 * carried around until the hold timeout and then put straight back, which is the loop this
+	 * check exists to avoid.
+	 */
+	public static boolean onlyHoldsStuck(CopperGolem golem, Container container) {
+		boolean sawAny = false;
+		for (int slot = 0; slot < container.getContainerSize(); slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (stack.isEmpty())
+				continue;
+			sawAny = true;
+			if (!isUnplaceableNow(golem, stack.getItem()))
+				return false;
+		}
+		return sawAny;
+	}
+
+	/**
+	 * Pushes stuck stacks behind the deliverable ones at the moment of a pickup.
+	 *
+	 * <p>{@link #demoteBlockedItems} already does this while the golem is choosing a target, but a
+	 * chest can change in between (a player, another golem, a tidy pass) and vanilla's rule is
+	 * "take whatever sits in the first non-empty slot". Re-checking here is what makes "stuck items
+	 * last" hold for the pickup itself: vanilla takes a stack with somewhere to go, and only once
+	 * nothing else is left does a stuck one come up - which is also the moment the back-off mark is
+	 * allowed to expire.
+	 *
+	 * @return true when the container was rewritten, false when there was nothing to promote.
+	 */
+	public static boolean reorderStuckBehind(CopperGolem golem, Container container) {
+		int size = container.getContainerSize();
+		List<ItemStack> deliverable = new ArrayList<>(size);
+		List<ItemStack> blocked = new ArrayList<>(size);
+
+		for (int slot = 0; slot < size; slot++) {
+			ItemStack stack = container.getItem(slot);
+			if (stack.isEmpty())
+				continue;
+			if (isUnplaceableNow(golem, stack.getItem()))
+				blocked.add(stack.copy());
+			else
+				deliverable.add(stack.copy());
+		}
+
+		if (deliverable.isEmpty() || blocked.isEmpty())
+			return false;
+
+		if (alreadyInPickupOrder(container, size, deliverable, blocked))
+			return false;
+
+		int slot = 0;
+		for (ItemStack stack : deliverable)
+			container.setItem(slot++, stack);
+		for (ItemStack stack : blocked)
+			container.setItem(slot++, stack);
+		while (slot < size)
+			container.setItem(slot++, ItemStack.EMPTY);
+
+		container.setChanged();
 		return true;
 	}
 

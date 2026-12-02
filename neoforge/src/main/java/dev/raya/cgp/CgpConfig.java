@@ -36,6 +36,7 @@ public final class CgpConfig {
 	public static final ModConfigSpec.BooleanValue SIMILAR_DEBUG;
 
 	public static final ModConfigSpec.BooleanValue DEMOTE_BLOCKED;
+	public static final ModConfigSpec.BooleanValue SKIP_STUCK_CHESTS;
 
 	static {
 		ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -96,6 +97,11 @@ public final class CgpConfig {
 
 		DEMOTE_BLOCKED = b.comment("In a copper chest, move stacks with nowhere to go behind deliverable ones.")
 			.define("demote-blocked", true);
+		SKIP_STUCK_CHESTS = b.comment("Do not walk to a copper chest whose every stack is known to have nowhere "
+				+ "to go. Such a trip can only end in picking a stuck stack up, timing out and putting it back; "
+				+ "skipping the chest lets the golem serve the others first. The give-up mark still expires, so "
+				+ "the chest is re-probed on the back-off schedule in case a destination appeared since.")
+			.define("skip-stuck-chests", true);
 
 		SPEC = b.build();
 	}
