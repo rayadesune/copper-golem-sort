@@ -91,8 +91,8 @@ public final class CgpCommand {
 		ChestMemory memory = GolemMemoryStore.memoryOf(golem);
 		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
 
-		if (memory.size() == 0 && ledger.size() == 0) {
-			reply(context, "That golem has no chest memory and no pickup list yet.");
+		if (memory.size() == 0 && ledger.sheetCount() == 0) {
+			reply(context, "That golem has no chest memory and no pickup sheets yet.");
 			return 1;
 		}
 
@@ -101,34 +101,50 @@ public final class CgpCommand {
 		long newest = memory.asMap().values().stream()
 			.mapToLong(MemoryEntry::lastSeenEpochMillis).max().orElse(0L);
 
-		int size = ledger.size();
-		int chests = ledger.chestCount();
-		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - pickup list: %d entr%s in %d copper chest(s)",
-			memory.size(), ago(oldest), ago(newest), size, size == 1 ? "y" : "ies", chests));
+		int entries = ledger.size();
+		int sheets = ledger.sheetCount();
+		reply(context, String.format("%d known chest(s) - oldest %s, newest %s - worklist: %d sheet(s), %d entr%s",
+			memory.size(), ago(oldest), ago(newest), sheets, entries, entries == 1 ? "y" : "ies"));
 
-		PickupLedger.Entry next = ledger.next(golem.level(), golem.blockPosition());
-		if (next == null)
-			reply(context, "Nothing on this golem's list is within reach.");
-		else
-			reply(context, "Next: " + shortName(next.item()) + " at " + pos(next.chest()));
+		ChestKey active = ledger.active();
+		if (active == null) {
+			reply(context, "No sheet is being worked right now (nothing known is worth a trip).");
+		} else {
+			reply(context, "Working " + pos(active)
+				+ (ledger.needsRefresh(active) ? " - next stop is to look inside it again." : "."));
+		}
 
-		// The list is the whole pickup rule, so seeing it is the only way to tell why a golem took
-		// the stack it took. Printed head-first, which is the order the golem serves it in.
+		// The rotation is the whole pickup rule, so seeing the sheets is the only way to tell why a
+		// golem took the stack it took.
 		if (CgpConfig.SIMILAR_DEBUG.get()) {
-			List<PickupLedger.Entry> entries = ledger.entries();
-			int shown = Math.min(10, entries.size());
-
-			for (int index = 0; index < shown; index++) {
-				PickupLedger.Entry entry = entries.get(index);
-				StringBuilder line = new StringBuilder().append(index + 1).append(". ")
-					.append(shortName(entry.item())).append(" @ ").append(pos(entry.chest()));
-				if (entry.failures() > 0)
-					line.append(" (").append(entry.failures()).append(" failed)");
+			int index = 1;
+			for (PickupLedger.SheetView view : ledger.sheetViews()) {
+				StringBuilder line = new StringBuilder().append(index++).append(". ")
+					.append(pos(view.chest())).append(" - ").append(view.entries().size())
+					.append(view.entries().size() == 1 ? " entry" : " entries");
+				if (view.active())
+					line.append(" [working]");
+				if (view.needsRefresh())
+					line.append(" [refresh pending]");
+				if (view.seenAt() == 0L)
+					line.append(" [never looked inside]");
 				reply(context, line.toString());
 			}
 
-			if (entries.size() > shown)
-				reply(context, "... " + (entries.size() - shown) + " more");
+			List<PickupLedger.Entry> working = ledger.entries();
+			int shown = Math.min(10, working.size());
+
+			for (int entry = 0; entry < shown; entry++) {
+				PickupLedger.Entry item = working.get(entry);
+				StringBuilder line = new StringBuilder().append("  ").append(entry + 1).append(". ")
+					.append(shortName(item.item()));
+				if (item.failures() > 0)
+					line.append(" (").append(item.failures()).append(" failed)");
+				reply(context, line.toString());
+			}
+
+			if (working.size() > shown)
+				reply(context, "  ... " + (working.size() - shown) + " more on this sheet");
 		}
 		return 1;
 	}

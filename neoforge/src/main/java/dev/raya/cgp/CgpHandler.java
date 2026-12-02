@@ -23,8 +23,8 @@ import net.minecraft.world.item.Items;
  *
  * <p>Two questions live here. Deposits: which container accepts what the golem carries
  * ({@link #acceptsDeposit}, {@link #worthVisiting}). Pickups: which stack to take out of a copper
- * chest, answered by this golem's {@link PickupLedger} - one ordered list of (item, chest) pairs,
- * first entry within reach wins, a stack that comes back unplaced moves to the end
+ * chest, answered by this golem's {@link PickupLedger} - one sheet per chest, served in rotation,
+ * first entry of the active sheet wins, a stack that comes back unplaced moves to the end
  * ({@link #pickUp}, {@link #noteFailure}).
  */
 public final class CgpHandler {
@@ -119,10 +119,10 @@ public final class CgpHandler {
 	 * all": a golem that already knows a chest holds only planks should not walk 30 blocks to be
 	 * turned away.
 	 *
-	 * <p>For a pickup the answer comes from the shared ledger alone, never from the chest: the walk
-	 * only happens when this is the chest holding the entry that is currently first for this golem.
-	 * Reading the container here would be an observation without contact, and contact is where the
-	 * list is updated.
+	 * <p>For a pickup the answer comes from the worklist alone, never from the chest: the walk only
+	 * happens when this is the chest whose sheet the rotation is currently serving. Reading the
+	 * container here would be an observation without contact, and contact is where a sheet is
+	 * refreshed.
 	 */
 	public static boolean worthVisiting(CopperGolem golem, Container container, ChestKey key,
 		boolean copperChest, long now) {
@@ -176,17 +176,18 @@ public final class CgpHandler {
 	}
 
 	/**
-	 * True when this chest holds the entry the list is currently serving to this golem.
+	 * True when this chest is the one the golem should walk to next.
 	 *
-	 * <p>When the list has nothing within reach, every copper chest is fair game - that is how a
-	 * golem discovers items nobody has looked at yet, and it is also what lets a golem whose list
-	 * names only broken chests recover. The list itself only ever learns from contact, so this test
-	 * never reads the container.
+	 * <p>The rotation serves one sheet at a time, so when there is an active sheet this chest is
+	 * only interesting when it <em>is</em> that sheet. With no active sheet - nothing discovered
+	 * yet, or every sheet verified empty - every copper chest is fair game, which is how a golem
+	 * finds the stack a player has just put down without a timer.
 	 */
 	private static boolean isNextPickup(CopperGolem golem, ChestKey key) {
-		PickupLedger.Entry next = GolemMemoryStore.ledgerOf(golem)
-			.next(golem.level(), golem.blockPosition());
-		return next == null || next.chest().equals(key);
+		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
+		if (ledger.active() == null)
+			return true;
+		return ledger.isActive(key);
 	}
 
 	/** The item types a chest holds, in slot order, one entry per type. */
@@ -204,47 +205,71 @@ public final class CgpHandler {
 	 * Takes the next stack out of a copper chest, or returns an empty stack when there is nothing
 	 * for this golem to take.
 	 *
-	 * <p>This is the one place the list is written from a chest, because it is the one place a golem
-	 * is actually standing at one. The chest is brought into line first (gone types leave, new types
-	 * are inserted at the front), then the first entry for this chest is taken. Vanilla would take
-	 * the first non-empty slot; choosing the slot instead is what lets the chest stay exactly as its
-	 * owner left it.
+	 * <p>This is one of the two places a sheet is written from a chest, because it is one of the
+	 * two places a golem is actually standing at one ({@link #onReachedChest} is the other). The
+	 * sheet is brought into line first (gone types leave, new types are inserted at the front),
+	 * then the head of the <b>active</b> sheet is taken - a chest that is not this round's turn is
+	 * observed but not emptied. Vanilla would take the first non-empty slot; choosing the slot
+	 * instead is what lets the chest stay exactly as its owner left it.
 	 */
 	public static ItemStack pickUp(CopperGolem golem, Container container, ChestKey key, long now) {
 		if (!CgpConfig.ENABLED.get())
 			return ItemStack.EMPTY;
 
-		List<Item> present = presentItems(container);
-		if (present.isEmpty())
-			return ItemStack.EMPTY;
-
 		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
+		List<Item> present = presentItems(container);
+
 		if (ledger.observe(golem.level(), key, present, now, CgpConfig.MEMORY_MAX_ENTRIES.get()))
 			GolemMemoryStore.markLedgerDirty(golem);
 
-		Item next = choose(ledger, key, present);
+		// Contact with a chest that is not this round's turn refreshes its sheet but never takes
+		// from it - otherwise the rotation would mean nothing.
+		if (!ledger.isActive(key) || present.isEmpty())
+			return ItemStack.EMPTY;
+
+		PickupLedger.Entry next = ledger.head(key, present);
 		if (next == null)
 			return ItemStack.EMPTY;
 
-		int slot = slotOf(container, next);
+		int slot = slotOf(container, next.item());
 		if (slot < 0)
 			return ItemStack.EMPTY;
 
 		ItemStack taken = container.removeItem(slot, Math.min(16, container.getItem(slot).getCount()));
 
+		boolean changed = false;
+
 		// Contact again: if that was the last of the type, the entry has nothing left to name.
-		if (container.getItem(slot).isEmpty() && ledger.remove(key, next))
+		if (container.getItem(slot).isEmpty() && ledger.remove(key, next.item()))
+			changed = true;
+
+		// One entry took its turn; when it was the last one the rotation moves to the next sheet.
+		if (ledger.took(key, now))
+			changed = true;
+
+		if (changed)
 			GolemMemoryStore.markLedgerDirty(golem);
 
 		return taken;
 	}
 
-	private static Item choose(PickupLedger ledger, ChestKey key, List<Item> present) {
-		for (PickupLedger.Entry entry : ledger.entries()) {
-			if (entry.chest().equals(key) && present.contains(entry.item()))
-				return entry.item();
-		}
-		return null;
+	/**
+	 * A golem arrived at a copper chest. Called from the moment the behaviour stops walking and
+	 * starts interacting, which is the only reliable "contact" signal for a chest that turns out to
+	 * hold nothing - vanilla never calls {@code pickUpItems} then, so without this a rotation could
+	 * be stuck on a chest a player had emptied.
+	 *
+	 * <p>Refreshes that chest's sheet and, when that was the visit the rotation asked for, lets the
+	 * round begin (or finish at once, if the chest really is empty).
+	 */
+	public static void onReachedChest(CopperGolem golem, Container container, ChestKey key, long now) {
+		if (!CgpConfig.ENABLED.get() || key == null)
+			return;
+
+		PickupLedger ledger = GolemMemoryStore.ledgerOf(golem);
+		if (ledger.observe(golem.level(), key, presentItems(container), now,
+			CgpConfig.MEMORY_MAX_ENTRIES.get()))
+			GolemMemoryStore.markLedgerDirty(golem);
 	}
 
 	private static int slotOf(Container container, Item item) {
@@ -257,19 +282,19 @@ public final class CgpHandler {
 	}
 
 	/**
-	 * A carry came back unplaced: that type moves to the end of the list. This is the only thing
-	 * that ever reorders it - evidence, never a guess. When the rest of the list has been served,
-	 * this entry is at the front again and gets its next try.
+	 * A carry came back unplaced: that type moves to the end of its own sheet. This is the only
+	 * thing that ever reorders it - evidence, never a guess. When the rest of the sheet has been
+	 * served, this entry is at the front again and gets its next try.
 	 */
 	public static void noteFailure(CopperGolem golem, ChestKey key, Item item, long now) {
 		if (!CgpConfig.ENABLED.get() || key == null || item == null || item == Items.AIR)
 			return;
 
-		GolemMemoryStore.ledgerOf(golem).failed(key, item);
-		GolemMemoryStore.markLedgerDirty(golem);
+		if (GolemMemoryStore.ledgerOf(golem).failed(key, item))
+			GolemMemoryStore.markLedgerDirty(golem);
 
 		if (CgpConfig.SIMILAR_DEBUG.get())
-			ModLog.info("[cgp] {} gave up on {}, back of the list at {}", golem.getName().getString(),
+			ModLog.info("[cgp] {} gave up on {}, back of the sheet at {}", golem.getName().getString(),
 				item, blockPos(key));
 	}
 

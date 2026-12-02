@@ -14,19 +14,29 @@ import net.minecraft.world.entity.animal.golem.CopperGolem;
 
 /**
  * Periodically lets copper golems that wander close to each other exchange what they know: the
- * chest memory, and the pickup list.
+ * chest memory, and the pickup worklist.
  *
- * <p>The pickup list is per golem and travels by proximity, not through a server-wide object. That
- * is deliberate: a golem sorting one base must not inherit the queue of a golem working another
- * base across the world, and two golems eight blocks apart should not each re-discover the same
- * stacks. Sharing is exactly "close enough to gossip" - the same radius the chest memory already
- * uses.
+ * <p>The worklist is per golem and travels by proximity, not through a server-wide object. That is
+ * deliberate: a golem sorting one base must not inherit the sheets of a golem working another base
+ * across the world, and two golems eight blocks apart should not each re-discover the same stacks.
+ * Sharing is exactly "close enough to gossip" - the same radius the chest memory already uses.
+ *
+ * <p>The same pass, far less often, also looks for copper chests this golem has no sheet for yet.
+ * That is what gives the rotation its turns: three chests in the base mean three sheets, and a
+ * fourth chest added later appends a fourth turn instead of waiting to be stumbled upon.
  *
  * <p>Driven from the server tick hook rather than a scheduler - NeoForge has none.
  */
 public final class GossipTask {
 
+	/** Gossip passes between two scans for new copper chests (30 ticks each => once a minute). */
+	private static final int DISCOVERY_PASSES = 40;
+
+	/** Radius a chest has to be within to get a sheet - vanilla's own transport search range. */
+	private static final int DISCOVERY_RADIUS = 32;
+
 	private static long ticks;
+	private static long passes;
 
 	private GossipTask() {
 	}
@@ -39,10 +49,16 @@ public final class GossipTask {
 		if (++ticks % interval != 0)
 			return;
 
+		passes++;
+		boolean discover = (passes - 1) % DISCOVERY_PASSES == 0;
+
 		for (ServerLevel level : server.getAllLevels()) {
 			List<CopperGolem> golems = golemsIn(level);
 			if (golems.isEmpty())
 				continue;
+
+			if (discover)
+				discoverChests(level, golems);
 
 			CarryWatch.tick(level, golems);
 
@@ -51,6 +67,15 @@ public final class GossipTask {
 		}
 
 		GolemMemoryStore.flushDirty();
+	}
+
+	private static void discoverChests(ServerLevel level, List<CopperGolem> golems) {
+		for (CopperGolem golem : golems) {
+			if (GolemMemoryStore.ledgerOf(golem)
+				.discover(level, golem.blockPosition(), DISCOVERY_RADIUS)) {
+				GolemMemoryStore.markLedgerDirty(golem);
+			}
+		}
 	}
 
 	private static List<CopperGolem> golemsIn(ServerLevel level) {

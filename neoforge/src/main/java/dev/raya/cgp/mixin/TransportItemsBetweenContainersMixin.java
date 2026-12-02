@@ -1,6 +1,7 @@
 package dev.raya.cgp.mixin;
 
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpHandler;
@@ -238,13 +239,52 @@ public abstract class TransportItemsBetweenContainersMixin {
 	}
 
 	/**
+	 * "The golem is standing at this chest now."
+	 *
+	 * <p>{@code doReachedTargetInteraction} runs the moment the walk ends and the interaction
+	 * begins - including for a chest that turns out to hold nothing, where vanilla never reaches
+	 * {@code pickUpItems}. Contact is the only moment a sheet can be refreshed, so a rotation that
+	 * came for a chest a player had emptied would otherwise be stuck on it forever.
+	 *
+	 * <p>Only pickups are relevant: with something in hand this is a deposit and the chest is not
+	 * the pickup rotation's business.
+	 */
+	@Inject(method = "doReachedTargetInteraction", at = @At("HEAD"))
+	private void cgp$onReachedChest(PathfinderMob body, Container container,
+		BiConsumer<PathfinderMob, Container> onPickupSuccess,
+		BiConsumer<PathfinderMob, Container> onPickupFailure,
+		BiConsumer<PathfinderMob, Container> onPlaceSuccess,
+		BiConsumer<PathfinderMob, Container> onPlaceFailure, CallbackInfo ci) {
+
+		if (!CgpConfig.ENABLED.get() || !(body instanceof CopperGolem golem))
+			return;
+
+		if (!golem.getMainHandItem().isEmpty())
+			return;
+
+		BlockPos pos = CgpTargets.posOf(container);
+		if (pos == null && container instanceof ChestBlockEntity chest)
+			pos = chest.getBlockPos();
+		if (pos == null)
+			pos = CgpTargets.lastOf(golem);
+		if (pos == null)
+			return;
+
+		Level level = golem.level();
+		if (!level.getBlockState(pos).is(BlockTags.COPPER_CHESTS))
+			return;
+
+		CgpHandler.onReachedChest(golem, container, ChestKey.of(level, pos), System.currentTimeMillis());
+	}
+
+	/**
 	 * The pickup rule, applied where it actually decides something: vanilla's
 	 * {@code pickupItemFromContainer} always walks to the first non-empty slot, so the choice is
 	 * replaced here instead of being coaxed out of the chest by reordering its contents.
 	 *
-	 * <p>{@code CgpHandler.pickUp} answers with the stack the shared pickup list is serving - the
-	 * first entry for this chest that no other golem is fetching - and is also the only moment the
-	 * list is updated from a chest, because it is the only moment a golem is standing at one.
+	 * <p>{@code CgpHandler.pickUp} answers with the head of the sheet the rotation is serving - and
+	 * is also the moment that sheet is updated from a chest, because it is the moment a golem is
+	 * standing at one.
 	 *
 	 * <p>The mob is handed over through {@link #PICKING} because a {@code @Redirect} handler only
 	 * receives the redirected method's own arguments - unlike {@code @Inject}, it cannot capture
