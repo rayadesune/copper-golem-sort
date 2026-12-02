@@ -79,12 +79,16 @@ Every setting is documented inline in [config.yml](src/main/resources/config.yml
 | `give-up.unplaceable-ttl-seconds` | `20` | How long an item stays marked "unplaceable" — this doubles as the retry clock, and it is what lets a stuck golem discover a chest placed after the fact. |
 | `give-up.fallback-to-any-container` | `true` | When no copper chest can take the item back, try nearby chests and barrels before dropping it. |
 | `give-up.hold-timeout-ticks` | `600` | Soft deadline (30 s) for a golem holding an item no chest accepted. The hard cap is 4× this. |
+| `demote-blocked` | `true` | Inside a copper chest, move stacks with nowhere to go behind the deliverable ones, so vanilla's "first non-empty slot" pickup hands out something with a home. Re-checked at pickup time as well. |
+| `skip-stuck-chests` | `true` | Do not walk to a copper chest whose every stack is already marked unplaceable — such a trip can only end in picking a stuck stack up, timing out and putting it back. The others get served first; the give-up back-off still re-opens the chest eventually. |
 
 ## Good to know
 
 Vanilla's rule: a storage chest accepts an item only if it is **empty**, or **already contains that item type**. Free slots alone are not enough — a chest holding a single stone will not accept dirt.
 
 This fork widens that one rule and leaves the rest alone: a chest also accepts an item that belongs to the **same category** as something it already holds (`similar-items.groups`). With `similar-items.enabled: false` you get exact upstream behaviour back — plan roughly one destination chest per item type. With it on, one chest per category is enough, which is usually four or five times fewer chests.
+
+Items that had nowhere to go are always served last. A give-up marks the type as unplaceable; copper chests are reordered so those stacks sit behind the deliverable ones (and re-checked at the pickup itself), and a chest holding nothing but marked stacks is skipped entirely — so a golem drains the chests it can actually sort before it ever touches the ones it cannot. The mark still expires on a doubling back-off (20 s → 40 → 80 → 160 → 300 s), which is what lets it notice a destination chest placed afterwards.
 
 ## Upgrading from Copper Golem Patch
 
