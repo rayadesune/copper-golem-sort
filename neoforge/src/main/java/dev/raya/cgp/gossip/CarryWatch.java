@@ -13,6 +13,8 @@ import dev.raya.cgp.CgpHandler;
 import dev.raya.cgp.ModLog;
 import dev.raya.cgp.CgpMod;
 import dev.raya.cgp.Containers;
+import dev.raya.cgp.memory.ChestKey;
+import dev.raya.cgp.memory.GolemMemoryStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -236,6 +238,7 @@ public final class CarryWatch {
 		if (leftover.isEmpty()) {
 			golem.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
 			CARRIES.remove(golem);
+			demoteOnGiveUp(level, golem, carry.origin, now);
 		} else {
 			// Keep holding it and let the window restart - next pass re-runs the scan, and a chest
 			// that has since been emptied or loaded gets another chance.
@@ -247,6 +250,33 @@ public final class CarryWatch {
 		if (CgpConfig.SIMILAR_DEBUG.get())
 			ModLog.info("[cgp] {} gave up on {} - {} (origin {})", golem.getName().getString(),
 				item, leftover.isEmpty() ? "stored" : "still carrying", carry.origin);
+	}
+
+	/**
+	 * Runs one demote pass on the chest the carry came from, in the same tick the give-up put the
+	 * stack back into it.
+	 *
+	 * <p>Without this the freshly rejected stack stays at the front of the copper chest until the
+	 * golem happens to come back empty-handed, and by then the unplaceable mark has usually
+	 * expired - so the very same stack is picked up again, rejected again, and the loop never
+	 * breaks. Marking and demoting while the mark is still fresh is what makes a give-up stick.
+	 */
+	private static void demoteOnGiveUp(ServerLevel level, CopperGolem golem, BlockPos origin, long now) {
+		if (origin == null)
+			return;
+
+		BlockState state = level.getBlockState(origin);
+		if (!state.is(BlockTags.COPPER_CHESTS))
+			return;
+
+		Container container = Containers.fullView(level, origin, state);
+		if (container == null)
+			return;
+
+		ChestKey key = ChestKey.of(level, origin);
+		if (CgpHandler.demoteBlockedItems(golem, container, GolemMemoryStore.memoryOf(golem), key,
+			GolemMemoryStore.unplaceableOf(golem), now))
+			GolemMemoryStore.markDirty(golem);
 	}
 
 	private record StowCandidate(BlockPos pos, Container container, int rank) {

@@ -223,7 +223,7 @@ public final class CgpHandler {
 	 *
 	 * @return true when the chest was rewritten.
 	 */
-	static boolean demoteBlockedItems(CopperGolem golem, Container container, ChestMemory memory,
+	public static boolean demoteBlockedItems(CopperGolem golem, Container container, ChestMemory memory,
 		ChestKey self, UnplaceableRegistry unplaceable, long now) {
 		if (Containers.isViewed(golem.level(), blockPos(self), container))
 			return false;
