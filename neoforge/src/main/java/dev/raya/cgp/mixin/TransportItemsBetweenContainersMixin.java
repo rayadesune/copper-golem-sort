@@ -5,7 +5,6 @@ import java.util.Set;
 import dev.raya.cgp.CgpConfig;
 import dev.raya.cgp.CgpHandler;
 import dev.raya.cgp.CgpTargets;
-import dev.raya.cgp.Containers;
 import dev.raya.cgp.gossip.CarryWatch;
 import dev.raya.cgp.memory.ChestKey;
 import dev.raya.cgp.tidy.ContainerTidy;
@@ -125,13 +124,17 @@ public abstract class TransportItemsBetweenContainersMixin {
 	}
 
 	/**
-	 * Vanilla only ever takes whatever sits in the first non-empty slot, so a stack that is known
-	 * to have nowhere to go would be picked up again and again. Two things prevent that loop here:
-	 * the stuck stacks are pushed behind the deliverable ones first (so vanilla's own rule hands
-	 * out something with a home), and a chest made entirely of stuck stacks is refused outright.
+	 * The single pickup rule, applied at the only moment it can still change the outcome: vanilla
+	 * takes whatever sits in the first non-empty slot, so the chest is ordered here - deliverable
+	 * stacks in front, stuck stacks behind - and a chest that holds nothing but stuck stacks is
+	 * refused outright.
 	 *
-	 * <p>The reorder is skipped while a player has the chest open - rewriting slots under an open
-	 * container makes the window flicker - but the refusal still applies, it only reads.
+	 * <p>Ordering the chest is what orders the pickups: a batch drains in one pass, the stacks
+	 * that have nowhere to go simply stay behind instead of being carried around and timed out.
+	 *
+	 * <p>The reorder may act on a good guess (no remembered chest takes the item); the refusal
+	 * does not - it needs a deposit that actually failed, because skipping on a guess can stall a
+	 * whole category once its destination chest is emptied. See {@code CgpHandler#onlyHoldsStuck}.
 	 */
 	@Inject(method = "pickUpItems", at = @At("HEAD"), cancellable = true)
 	private void cgp$skipBlockedPickup(PathfinderMob body, Container container, CallbackInfo ci) {
@@ -147,12 +150,15 @@ public abstract class TransportItemsBetweenContainersMixin {
 		BlockPos pos = container instanceof ChestBlockEntity chest
 			? chest.getBlockPos()
 			: CgpTargets.lastOf(golem);
-		boolean viewed = pos != null && Containers.isViewed(golem.level(), pos, container);
-
-		if (!viewed && CgpHandler.reorderStuckBehind(golem, container))
+		if (pos == null)
 			return;
 
-		if (CgpHandler.onlyHoldsStuck(golem, container))
+		ChestKey key = ChestKey.of(golem.level(), pos);
+		long now = System.currentTimeMillis();
+
+		CgpHandler.putStuckLast(golem, container, key, now);
+
+		if (CgpConfig.SKIP_STUCK_CHESTS.get() && CgpHandler.onlyHoldsStuck(golem, container))
 			ci.cancel();
 	}
 

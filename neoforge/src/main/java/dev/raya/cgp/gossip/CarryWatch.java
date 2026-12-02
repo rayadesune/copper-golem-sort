@@ -274,8 +274,7 @@ public final class CarryWatch {
 			return;
 
 		ChestKey key = ChestKey.of(level, origin);
-		if (CgpHandler.demoteBlockedItems(golem, container, GolemMemoryStore.memoryOf(golem), key,
-			GolemMemoryStore.unplaceableOf(golem), now))
+		if (CgpHandler.putStuckLast(golem, container, key, now))
 			GolemMemoryStore.markDirty(golem);
 	}
 

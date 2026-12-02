@@ -95,7 +95,9 @@ public final class CgpConfig {
 			.define("debug", false);
 		b.pop();
 
-		DEMOTE_BLOCKED = b.comment("In a copper chest, move stacks with nowhere to go behind deliverable ones.")
+		DEMOTE_BLOCKED = b.comment("Order a copper chest at pickup time: deliverable stacks in front, stacks with "
+				+ "nowhere to go behind them. This is the only pickup rule - with it off the chest keeps "
+				+ "whatever order it has and a stuck front stack is retried on every pass.")
 			.define("demote-blocked", true);
 		SKIP_STUCK_CHESTS = b.comment("Do not walk to a copper chest whose every stack is known to have nowhere "
 				+ "to go. Such a trip can only end in picking a stuck stack up, timing out and putting it back; "

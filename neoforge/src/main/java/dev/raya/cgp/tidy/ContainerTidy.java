@@ -37,7 +37,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * <p>Deliberately conservative: only containers a golem actually touched are ever tidied
  * automatically, a container someone is currently viewing is skipped so a live drag cannot be
  * raced, and copper chests are never touched because their slot order is owned by the pickup path
- * (see {@code CgpHandler#demoteBlockedItems}) - sorting them by category would put the very stacks
+ * (see {@code CgpHandler#putStuckLast}) - sorting them by category would put the very stacks
  * the golem refuses back in front. Containers the golems never visit are only reached through the
  * explicit {@code /cgp tidy} sweep, which is what {@link #tidyArea} is for.
  *
